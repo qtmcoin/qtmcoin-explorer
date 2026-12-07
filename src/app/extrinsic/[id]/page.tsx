@@ -1,28 +1,191 @@
 "use client";
 
+import Link from "next/link";
 import { useParams } from "next/navigation";
+import { getBlock, type BlockSummary, type ExtrinsicInfo } from "@/lib/api";
+import { formatBalance, formatNumber, relativeTime } from "@/lib/format";
+import { indexer, IndexerError, type ExtrinsicRow } from "@/lib/indexer";
+import { useNetwork } from "@/components/Providers";
+import { Badge, Card, CopyButton, ErrorState, Field, IndexerRequired, Loading, PageTitle, usePolling } from "@/components/ui";
+
+type Resolved =
+  | { kind: "one"; block: BlockSummary; ext: ExtrinsicInfo }
+  | { kind: "many"; rows: ExtrinsicRow[] }
+  | { kind: "none" }
+  | { kind: "needs-indexer" };
 
 export default function ExtrinsicPage() {
   const params = useParams();
-  const hash = params.id as string;
+  const id = decodeURIComponent(params.id as string);
+  const { network } = useNetwork();
+  const rpc = network.rpcUrl;
+  const idx = network.indexerUrl;
+
+  const { data, error, loading } = usePolling<Resolved>(
+    async () => {
+      let loc = /^(\d+)-(\d+)$/.exec(id);
+      if (!loc) {
+        if (!/^0x[0-9a-fA-F]{64}$/.test(id)) return { kind: "none" };
+        if (!idx) return { kind: "needs-indexer" };
+        try {
+          const { extrinsics } = await indexer.extrinsic(idx, id);
+          // Substrate extrinsic hashes are not guaranteed unique; let the user pick.
+          if (extrinsics.length > 1) return { kind: "many", rows: extrinsics };
+          loc = ["", String(extrinsics[0].block_number), String(extrinsics[0].idx)] as unknown as RegExpExecArray;
+        } catch (e) {
+          if (e instanceof IndexerError && e.status === 404) return { kind: "none" };
+          throw e;
+        }
+      }
+      const res = await getBlock(rpc, loc[1]);
+      const ext = res?.extrinsics[Number(loc[2])];
+      return res && ext ? { kind: "one", block: res.block, ext } : { kind: "none" };
+    },
+    0,
+    [rpc, idx, id]
+  );
+
+  if (loading) return <Loading what="Loading extrinsic" />;
+  if (error) return <ErrorState title="Could not load extrinsic">{error}</ErrorState>;
+  if (!data || data.kind === "none") {
+    return (
+      <ErrorState title="Extrinsic not found">
+        No extrinsic matches <code className="break-all">{id}</code> on this network.
+      </ErrorState>
+    );
+  }
+  if (data.kind === "needs-indexer") {
+    return (
+      <div className="space-y-6">
+        <PageTitle>Extrinsic</PageTitle>
+        <IndexerRequired feature="Looking up an extrinsic by hash" />
+        <p className="text-muted text-sm">
+          Tip: extrinsics are always reachable from their block page as <code>/extrinsic/&lt;block&gt;-&lt;index&gt;</code>.
+        </p>
+      </div>
+    );
+  }
+  if (data.kind === "many") {
+    return (
+      <div className="space-y-6">
+        <PageTitle sub="This hash appears more than once on chain">Multiple Extrinsics</PageTitle>
+        <Card>
+          <ul className="space-y-2">
+            {data.rows.map((r) => (
+              <li key={`${r.block_number}-${r.idx}`}>
+                <Link href={`/extrinsic/${r.block_number}-${r.idx}`}>
+                  {r.block_number}-{r.idx}
+                </Link>{" "}
+                <span className="text-muted">
+                  {r.section}.{r.method}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      </div>
+    );
+  }
+
+  const { block, ext } = data;
 
   return (
-    <div>
-      <h1 className="text-2xl font-bold mb-6">Extrinsic</h1>
-      <div className="card">
-        <div className="space-y-3">
-          <div>
-            <p className="text-[var(--text-secondary)] text-xs uppercase tracking-wider mb-1">
-              Extrinsic Hash
-            </p>
-            <p className="hash text-base">{hash}</p>
+    <div className="space-y-6">
+      <PageTitle>
+        Extrinsic {block.number}-{ext.index}
+      </PageTitle>
+
+      <Card>
+        <dl>
+          <Field label="Hash">
+            <span className="hash">{ext.hash}</span>
+            <CopyButton text={ext.hash} />
+          </Field>
+          <Field label="Block">
+            <Link href={`/block/${block.number}`}>#{formatNumber(block.number)}</Link>
+            {block.timestamp && <span className="text-muted"> · {relativeTime(block.timestamp)}</span>}
+          </Field>
+          <Field label="Call">
+            <span className="badge badge-info">
+              {ext.section}.{ext.method}
+            </span>
+          </Field>
+          <Field label="Result">
+            <Badge ok={ext.success}>{ext.success ? "Success" : "Failed"}</Badge>
+            {ext.error && <span className="text-[var(--danger)] ml-2 text-xs mono">{ext.error}</span>}
+          </Field>
+          <Field label="Signer">
+            {ext.signer ? (
+              <Link href={`/address/${ext.signer}`} className="hash">
+                {ext.signer}
+              </Link>
+            ) : (
+              <span className="text-muted">Unsigned (inherent)</span>
+            )}
+          </Field>
+          {ext.nonce !== null && <Field label="Nonce">{ext.nonce}</Field>}
+          {ext.fee && <Field label="Fee">{formatBalance(ext.fee, 6)}</Field>}
+          {ext.tip && ext.tip !== "0" && <Field label="Tip">{formatBalance(ext.tip, 6)}</Field>}
+        </dl>
+      </Card>
+
+      {ext.signature && (
+        <Card title="Signature">
+          <dl>
+            <Field label="Scheme">
+              {ext.signature.scheme}{" "}
+              {ext.signature.postQuantum ? (
+                <span className="badge badge-success ml-1">post-quantum · FIPS 205</span>
+              ) : (
+                <span className="badge badge-fail ml-1">classical</span>
+              )}
+            </Field>
+            <Field label="Size">{formatNumber(ext.signature.bytes)} bytes</Field>
+            {ext.signature.postQuantum && (
+              <Field label="Security">Hash-based (SHA-2), 128-bit post-quantum security level</Field>
+            )}
+            <Field label="Signature Data">
+              <details>
+                <summary className="cursor-pointer text-muted text-xs">Show {formatNumber(ext.signature.bytes)} bytes</summary>
+                <div className="hash mt-2 max-h-48 overflow-y-auto">{ext.signature.hex}</div>
+              </details>
+            </Field>
+          </dl>
+        </Card>
+      )}
+
+      <Card title="Arguments">
+        <pre className="hash whitespace-pre-wrap text-xs bg-[var(--bg-primary)] rounded-md p-3 overflow-x-auto">
+          {JSON.stringify(ext.args, null, 2)}
+        </pre>
+      </Card>
+
+      <Card title={`Events (${ext.events.length})`}>
+        {ext.events.length === 0 ? (
+          <p className="text-muted text-sm">No events</p>
+        ) : (
+          <div className="overflow-x-auto -mx-2">
+            <table>
+              <thead>
+                <tr>
+                  <th>Event</th>
+                  <th>Data</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ext.events.map((e, i) => (
+                  <tr key={i}>
+                    <td>
+                      {e.section}.{e.method}
+                    </td>
+                    <td className="hash text-xs whitespace-normal">{JSON.stringify(e.data)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-          <p className="text-[var(--text-secondary)] pt-4">
-            Extrinsic lookup by hash requires an indexer.
-            For now, find extrinsics via their block page.
-          </p>
-        </div>
-      </div>
+        )}
+      </Card>
     </div>
   );
 }

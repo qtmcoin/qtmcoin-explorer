@@ -1,47 +1,120 @@
 # QTMCoin Explorer
 
-Block explorer for the QTMCoin network. View blocks, transactions, and account balances in real-time.
+Block explorer for the QTMCoin network: blocks, transactions, accounts, and proof-of-work mining statistics.
 
-## Quick Start
+```
+ ┌──────────────────────────┐        WebSocket RPC (live)        ┌──────────────────────────┐
+ │    Explorer (Browser)    │ ─────────────────────────────────▶ │       qtmcoin-node       │
+ │   Next.js · React · TW   │   blocks · balances · difficulty   │  Substrate RPC · mining  │
+ └──────────────────────────┘                                    └──────────────────────────┘
+              │                                                                ▲
+              │ REST (history)                                   WebSocket RPC │
+              ▼                                                                │
+ ┌──────────────────────────┐                                    ┌──────────────────────────┐
+ │     Indexer REST API     │ ◀───────────────────────────────── │     Indexer Follower     │
+ │  search · miners · stats │          same Node process         │ backfill · heads · reorg │
+ └──────────────────────────┘                                    └──────────────────────────┘
+              │                                                                │
+              └──────────────────────────────┬─────────────────────────────────┘
+                                             ▼
+                              ┌──────────────────────────┐
+                              │        PostgreSQL        │
+                              │  blocks · txs · events   │
+                              └──────────────────────────┘
+```
+
+The indexer is optional. Without it the explorer still shows live blocks, block/extrinsic details, balances, the
+emission schedule and a recent block-time distribution; features that need history show a notice instead.
+
+## Quick Start (frontend only)
 
 ```bash
 npm install
-npm run dev
+npm run dev            # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+Requires a node with WebSocket RPC (default `ws://127.0.0.1:9944`), e.g. `qtmcoin-node --dev --mine`.
 
-## Requirements
-
-A running QTMCoin node with WebSocket RPC enabled (default port 9944):
+## Full Stack (Docker Compose)
 
 ```bash
-qtmcoin-node --dev
+docker compose up -d --build     # postgres + indexer + explorer
+open http://localhost:3000
 ```
+
+The node runs outside Compose. Defaults assume it is on the host at port 9944. Override with environment variables:
+
+| Variable              | Default                             | Used by                     |
+|-----------------------|-------------------------------------|-----------------------------|
+| `NODE_WS_URL`         | `ws://127.0.0.1:9944`               | browser → node              |
+| `INDEXER_NODE_WS_URL` | `ws://host.docker.internal:9944`    | indexer container → node    |
+| `PUBLIC_INDEXER_URL`  | `http://127.0.0.1:4000`             | browser → indexer           |
+| `SITE_URL`            | `http://localhost:3000`             | canonical URLs, sitemap, OG |
+| `EXPLORER_PORT` / `INDEXER_PORT` / `POSTGRES_PORT` | `3000` / `4000` / `5432` | host ports |
+| `POSTGRES_PASSWORD`   | `qtmcoin`                           | database                    |
+| `START_BLOCK`         | `0`                                 | first block to index        |
+
+`NEXT_PUBLIC_*` values are baked in at build time — rebuild the `explorer` image after changing them.
+
+## Indexer (without Docker)
+
+```bash
+cd indexer
+npm install
+DATABASE_URL=postgres://qtmcoin:qtmcoin@127.0.0.1:5432/qtmcoin_explorer \
+RPC_URL=ws://127.0.0.1:9944 PORT=4000 npm run dev
+```
+
+Then run the frontend with `NEXT_PUBLIC_INDEXER_URL=http://127.0.0.1:4000 npm run dev`.
+
+The schema is created automatically. The indexer backfills from `START_BLOCK`, follows new heads, and rolls back
+orphaned blocks on reorgs (it re-checks the top `REORG_CHECK_DEPTH` blocks, default 32, on every new head).
+
+### API
+
+| Endpoint                                   | Description                                                   |
+|--------------------------------------------|---------------------------------------------------------------|
+| `GET /api/status`                          | Indexed height, chain height, lag                             |
+| `GET /api/blocks?limit&before`             | Recent blocks                                                 |
+| `GET /api/extrinsics/:hashOrBlock-Index`   | Extrinsic lookup                                              |
+| `GET /api/accounts/:addr/extrinsics`       | Signed extrinsics by account (`limit`, `offset`)              |
+| `GET /api/accounts/:addr/transfers`        | Balance transfers in/out (`limit`, `offset`)                  |
+| `GET /api/mining?range=1h\|24h\|7d\|30d\|all` | Hashrate / difficulty / block-time series + histogram      |
+| `GET /api/miners?range&limit`              | Leaderboard by blocks found                                   |
+| `GET /api/miners/:addr`                    | Miner stats, daily blocks, reward history                     |
+| `GET /api/search?q=`                       | Block number/hash, extrinsic hash, address, or full-text call |
 
 ## Configuration
 
-Set the node RPC endpoint via environment variable:
-
-```bash
-NEXT_PUBLIC_RPC_URL=ws://127.0.0.1:9944 npm run dev
-```
-
-For testnet or mainnet, point to the public RPC endpoint.
+See [`.env.example`](.env.example). The header's network selector switches between Mainnet, Testnet, Local Dev and a
+custom RPC/indexer pair; the choice is remembered per browser.
 
 ## Features
 
-- **Dashboard** — Network stats, latest blocks with auto-refresh
-- **Block Details** — Hash, parent, state root, extrinsics list with success/fail status
-- **Account Lookup** — Balance (free, reserved, frozen), nonce
-- **Search** — By block number, block hash, or account address
-- **Block Navigation** — Previous/next block buttons
+- **Dashboard** — best block, avg block time, difficulty, estimated hashrate, subsidy, total issuance, latest blocks
+- **Mining** — hashrate, difficulty and block-time charts (1H–All), block-time distribution, emission schedule and
+  projected supply
+- **Miners** — leaderboard and per-miner pages (blocks found per day, reward history)
+- **Block** — PoW nonce and work hash, miner, subsidy, extrinsics with signature scheme, orphan detection
+- **Extrinsic** — lookup by hash or `block-index`, args, fee, events, signature scheme and size
+- **Account** — balances, transaction and transfer history
+- **Search** — exact identifiers plus full-text search over calls
+- Light/dark theme, mobile layout, per-page SEO metadata, Open Graph image
+
+## Notes
+
+- **Difficulty history** comes from sampling the node's `mining_getWork` RPC as each new head arrives, so it is only
+  recorded while the indexer runs against a mining node. Blocks indexed by backfill have no difficulty.
+- **Miner attribution** reads a `pow_` pre-runtime digest containing the miner's 32-byte account ID. Blocks without one
+  show "Not recorded in block" and are excluded from the leaderboard.
+- **Subsidy** values follow the emission schedule in `runtime/src/lib.rs` (`block_reward`); keep
+  `src/lib/emission.ts` and `indexer/src/indexer.ts` in sync with it.
 
 ## Tech Stack
 
-- Next.js 16 + React 19
-- Tailwind CSS
+- Next.js 16 + React 19 + Tailwind CSS 4
 - @polkadot/api (Substrate RPC)
+- Indexer: Node.js + TypeScript + PostgreSQL
 
 ## License
 

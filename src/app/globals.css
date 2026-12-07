@@ -1,82 +1,354 @@
 @import "tailwindcss";
 
-:root {
-  --bg-primary: #0a0a0a;
-  --bg-secondary: #111111;
-  --bg-card: #161616;
-  --border: #222222;
-  --text-primary: #e5e5e5;
-  --text-secondary: #888888;
-  --accent: #22c55e;
-  --accent-dim: #166534;
+/* ----- Theme tokens -----
+   Dark is the brand default (#060b18 bg, #00e5a0 green, #00c8ff blue).
+   Chart series colors were validated with the dataviz palette checker
+   against each theme's card surface: dark #00b380 on #0d1526, light #00996b on #ffffff. */
+
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-primary: #060b18;
+  --bg-secondary: #0a1122;
+  --bg-card: #0d1526;
+  --bg-hover: rgba(255, 255, 255, 0.03);
+  --border: #1a2540;
+  --text-primary: #e6edf7;
+  --text-secondary: #8b98b0;
+  --accent: #00e5a0;
+  --accent-2: #00c8ff;
+  --accent-dim: rgba(0, 229, 160, 0.14);
+  --on-accent: #04130d;
+  --danger: #ff6b6b;
+  --danger-dim: rgba(255, 107, 107, 0.14);
+  --warning: #f5b84a;
+  --series: #00b380;
+  --grid: #18233a;
+  --axis: #8b98b0;
 }
 
-body {
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-family: "SF Mono", "Fira Code", "JetBrains Mono", monospace;
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg-primary: #f4f6fa;
+  --bg-secondary: #ffffff;
+  --bg-card: #ffffff;
+  --bg-hover: rgba(6, 11, 24, 0.03);
+  --border: #dde3ee;
+  --text-primary: #0b1324;
+  --text-secondary: #5a6680;
+  --accent: #007a55;
+  --accent-2: #0077a8;
+  --accent-dim: rgba(0, 122, 85, 0.1);
+  --on-accent: #ffffff;
+  --danger: #c62828;
+  --danger-dim: rgba(198, 40, 40, 0.08);
+  --warning: #a86400;
+  --series: #00996b;
+  --grid: #e8ecf3;
+  --axis: #5a6680;
 }
 
-a {
-  color: var(--accent);
-  text-decoration: none;
+/* Base + component styles live in layers so Tailwind utilities can override them. */
+@layer base {
+  body {
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  a {
+    color: var(--accent);
+    text-decoration: none;
+  }
+  a:hover {
+    text-decoration: underline;
+  }
+
+  code,
+  .mono,
+  .hash {
+    font-family: "SF Mono", "JetBrains Mono", "Fira Code", ui-monospace, monospace;
+  }
+
+  .hash {
+    font-size: 0.8rem;
+    word-break: break-all;
+  }
+
+  .text-muted {
+    color: var(--text-secondary);
+  }
+
+  .label {
+    color: var(--text-secondary);
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 1.25rem;
+  }
+
+
+  /* ----- Tables ----- */
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  th {
+    text-align: left;
+    color: var(--text-secondary);
+    font-weight: 500;
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 0.6rem 0.75rem;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  td {
+    padding: 0.6rem 0.75rem;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.85rem;
+    white-space: nowrap;
+  }
+  tbody tr:hover {
+    background: var(--bg-hover);
+  }
+  td.num,
+  th.num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
 }
 
-a:hover {
-  text-decoration: underline;
+@layer components {
+  /* ----- Controls ----- */
+
+  .input {
+    background: var(--bg-primary);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.45rem 0.75rem;
+    font-size: 0.85rem;
+    color: var(--text-primary);
+  }
+  .input:focus {
+    outline: none;
+    border-color: var(--accent);
+  }
+
+  .btn,
+  .btn-ghost {
+    border-radius: 6px;
+    padding: 0.45rem 0.9rem;
+    font-size: 0.85rem;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+  }
+  .btn {
+    background: var(--bg-primary);
+    border: 1px solid var(--border);
+    color: var(--text-primary);
+  }
+  .btn:hover:not(:disabled) {
+    border-color: var(--accent);
+  }
+  .btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  .btn-primary {
+    background: var(--accent-dim);
+    border-color: transparent;
+    color: var(--accent);
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .btn-ghost {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    padding: 0.3rem 0.6rem;
+    font-size: 0.75rem;
+  }
+  .btn-ghost:hover {
+    color: var(--text-primary);
+    border-color: var(--border);
+  }
+
+  .nav-link {
+    color: var(--text-secondary);
+    padding: 0.35rem 0.5rem;
+    border-radius: 6px;
+  }
+  .nav-link:hover {
+    color: var(--text-primary);
+    text-decoration: none;
+    background: var(--bg-hover);
+  }
+  .nav-link.active {
+    color: var(--accent);
+  }
+
+  /* Segmented control (time-range tabs) */
+  .seg {
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .seg button {
+    padding: 0.3rem 0.7rem;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .seg button + button {
+    border-left: 1px solid var(--border);
+  }
+  .seg button.on {
+    background: var(--accent-dim);
+    color: var(--accent);
+  }
+
+  .popover {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 6px);
+    z-index: 20;
+    width: min(320px, calc(100vw - 32px));
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.9rem;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
+  }
+
+  .net-banner {
+    text-align: center;
+    font-size: 0.75rem;
+    padding: 0.3rem 1rem;
+    border-top: 1px solid var(--border);
+    color: var(--text-secondary);
+  }
+  .net-banner[data-network="testnet"] {
+    color: var(--warning);
+  }
+
+  .notice {
+    border: 1px dashed var(--border);
+    border-radius: 8px;
+    padding: 1rem;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+  }
+
+  /* ----- Badges ----- */
+
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 0.72rem;
+    font-weight: 500;
+  }
+  .badge-success {
+    background: var(--accent-dim);
+    color: var(--accent);
+  }
+  .badge-fail {
+    background: var(--danger-dim);
+    color: var(--danger);
+  }
+  .badge-info {
+    background: rgba(0, 200, 255, 0.12);
+    color: var(--accent-2);
+  }
 }
 
-.card {
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 1.25rem;
-}
+/* ----- Charts ----- */
 
-.hash {
-  font-family: "SF Mono", "Fira Code", monospace;
-  font-size: 0.8rem;
-  word-break: break-all;
-}
-
-.badge-success {
-  background: var(--accent-dim);
-  color: var(--accent);
-  padding: 2px 8px;
-  border-radius: 4px;
-  font-size: 0.75rem;
-}
-
-.badge-fail {
-  background: #7f1d1d;
-  color: #ef4444;
-  padding: 2px 8px;
-  border-radius: 4px;
-  font-size: 0.75rem;
-}
-
-table {
+.chart {
+  position: relative;
   width: 100%;
-  border-collapse: collapse;
+  margin: 0;
+}
+.chart svg {
+  display: block;
+  overflow: visible;
+}
+.grid-line {
+  stroke: var(--grid);
+  stroke-width: 1;
+}
+.baseline {
+  stroke: var(--axis);
+  stroke-opacity: 0.5;
+}
+.axis-text {
+  fill: var(--axis);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.axis-text.strong {
+  fill: var(--text-primary);
+  font-weight: 600;
+}
+.series-line {
+  fill: none;
+  stroke: var(--series);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.series-dot {
+  fill: var(--series);
+  stroke: var(--bg-card);
+  stroke-width: 2;
+}
+.series-bar {
+  fill: var(--series);
+}
+.series-bar.hover {
+  fill-opacity: 0.8;
+}
+.crosshair,
+.marker-line {
+  stroke: var(--axis);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.tooltip {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.35rem 0.6rem;
+  font-size: 0.75rem;
+  white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+  z-index: 10;
 }
 
-th {
-  text-align: left;
-  color: var(--text-secondary);
-  font-weight: 500;
-  font-size: 0.8rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  padding: 0.75rem 1rem;
-  border-bottom: 1px solid var(--border);
-}
-
-td {
-  padding: 0.75rem 1rem;
-  border-bottom: 1px solid var(--border);
-  font-size: 0.875rem;
-}
-
-tr:hover {
-  background: rgba(255, 255, 255, 0.02);
+@media (forced-colors: active) {
+  .series-line {
+    stroke: CanvasText;
+  }
+  .series-bar,
+  .series-dot {
+    fill: CanvasText;
+  }
 }

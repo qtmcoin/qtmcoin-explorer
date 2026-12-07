@@ -1,16 +1,60 @@
+// Direct node access over Substrate WebSocket RPC.
+//
+// Everything here works with no indexer. History-dependent features live in
+// ./indexer.ts and are used only when the active network has an indexer.
+
 import { ApiPromise, WsProvider } from "@polkadot/api";
+import type { SignedBlock } from "@polkadot/types/interfaces";
+import { decodeAddress, encodeAddress } from "@polkadot/util-crypto";
+import { u8aToHex } from "@polkadot/util";
+import { setTokenInfo } from "./format";
 
-const DEFAULT_RPC = process.env.NEXT_PUBLIC_RPC_URL || "ws://127.0.0.1:9944";
+interface Conn {
+  api: Promise<ApiPromise>;
+  provider: WsProvider;
+}
 
-let apiInstance: ApiPromise | null = null;
+const conns = new Map<string, Conn>();
 
-export async function getApi(): Promise<ApiPromise> {
-  if (apiInstance && apiInstance.isConnected) {
-    return apiInstance;
-  }
-  const provider = new WsProvider(DEFAULT_RPC);
-  apiInstance = await ApiPromise.create({ provider });
-  return apiInstance;
+function connect(rpcUrl: string): Conn {
+  const existing = conns.get(rpcUrl);
+  if (existing) return existing;
+  // autoConnectMs = 2500: reconnect in the background if the node restarts.
+  const provider = new WsProvider(rpcUrl, 2500);
+  const api = ApiPromise.create({ provider, throwOnConnect: true, noInitWarn: true }).then((a) => {
+    const props = a.registry.getChainProperties();
+    const decimals = props?.tokenDecimals.isSome ? props.tokenDecimals.unwrap()[0]?.toNumber() : null;
+    const symbol = props?.tokenSymbol.isSome ? props.tokenSymbol.unwrap()[0]?.toString() : null;
+    setTokenInfo(decimals ?? null, symbol ?? null);
+    return a;
+  });
+  const conn = { api, provider };
+  conns.set(rpcUrl, conn);
+  api.catch(() => {
+    // Forget failed connections so the next call retries from scratch.
+    conns.delete(rpcUrl);
+    provider.disconnect().catch(() => {});
+  });
+  return conn;
+}
+
+export async function getApi(rpcUrl: string): Promise<ApiPromise> {
+  return connect(rpcUrl).api;
+}
+
+/** Drop a connection (used when the user switches networks). */
+export function disconnect(rpcUrl: string) {
+  const c = conns.get(rpcUrl);
+  if (!c) return;
+  conns.delete(rpcUrl);
+  c.api.then((a) => a.disconnect()).catch(() => {});
+}
+
+// ----- Types -----
+
+export interface PowSeal {
+  nonce: string; // u64 as decimal string
+  work: string; // H256 hex
 }
 
 export interface BlockSummary {
@@ -21,6 +65,15 @@ export interface BlockSummary {
   extrinsicsRoot: string;
   timestamp: number | null;
   extrinsicCount: number;
+  seal: PowSeal | null;
+  author: string | null;
+}
+
+export interface SignatureInfo {
+  scheme: string; // e.g. "SLH-DSA-SHA2-128s (SPHINCS+)", "Sr25519"
+  bytes: number;
+  postQuantum: boolean;
+  hex: string;
 }
 
 export interface ExtrinsicInfo {
@@ -28,149 +81,256 @@ export interface ExtrinsicInfo {
   hash: string;
   section: string;
   method: string;
-  args: string;
+  args: unknown[];
   signer: string | null;
+  signature: SignatureInfo | null;
+  nonce: number | null;
+  tip: string | null;
+  fee: string | null;
   success: boolean;
+  error: string | null;
+  events: { section: string; method: string; data: unknown }[];
 }
 
-export async function getLatestBlocks(count: number): Promise<BlockSummary[]> {
-  const api = await getApi();
-  const header = await api.rpc.chain.getHeader();
-  const latestNum = header.number.toNumber();
-  const blocks: BlockSummary[] = [];
+// ----- Digest decoding -----
 
-  const start = Math.max(0, latestNum - count + 1);
-  for (let i = latestNum; i >= start; i--) {
-    const hash = await api.rpc.chain.getBlockHash(i);
-    const block = await api.rpc.chain.getBlock(hash);
-    const header = block.block.header;
+const POW_ENGINE = "pow_";
+const SPHINCS_SIG_LEN = 7856;
 
-    let timestamp: number | null = null;
-    for (const ext of block.block.extrinsics) {
-      if (
-        ext.method.section === "timestamp" &&
-        ext.method.method === "set"
-      ) {
-        timestamp = Number(ext.method.args[0].toString());
-        break;
+/**
+ * Decode the PoW seal (`Seal { nonce: u64, work: H256 }`, SCALE = 8 + 32 bytes)
+ * and the optional author pre-runtime digest (32-byte AccountId) from a header.
+ */
+export function decodeDigest(
+  logs: SignedBlock["block"]["header"]["digest"]["logs"],
+  ss58: number
+): { seal: PowSeal | null; author: string | null } {
+  let seal: PowSeal | null = null;
+  let author: string | null = null;
+  for (const log of logs) {
+    if (log.isSeal) {
+      const [engine, data] = log.asSeal;
+      if (engine.toUtf8() !== POW_ENGINE) continue;
+      const bytes = data.toU8a(true);
+      if (bytes.length >= 40) {
+        const view = new DataView(bytes.buffer, bytes.byteOffset, 8);
+        seal = { nonce: view.getBigUint64(0, true).toString(), work: u8aToHex(bytes.slice(8, 40)) };
       }
+    } else if (log.isPreRuntime) {
+      const [engine, data] = log.asPreRuntime;
+      if (engine.toUtf8() !== POW_ENGINE) continue;
+      const bytes = data.toU8a(true);
+      if (bytes.length === 32) author = encodeAddress(bytes, ss58);
     }
-
-    blocks.push({
-      number: i,
-      hash: hash.toHex(),
-      parentHash: header.parentHash.toHex(),
-      stateRoot: header.stateRoot.toHex(),
-      extrinsicsRoot: header.extrinsicsRoot.toHex(),
-      timestamp,
-      extrinsicCount: block.block.extrinsics.length,
-    });
   }
-  return blocks;
+  return { seal, author };
+}
+
+function ss58Of(api: ApiPromise): number {
+  return api.registry.chainSS58 ?? 42;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function signatureInfo(ext: any): SignatureInfo | null {
+  if (!ext.isSigned) return null;
+  // `ext.signature` is already unwrapped (e.g. H512); the enum carrying the
+  // scheme name (Ed25519/Sr25519/Ecdsa/…) is `inner.signature.multiSignature`.
+  const multi = ext.inner?.signature?.multiSignature;
+  const variant: string | null = multi && typeof multi.type === "string" ? multi.type : null;
+  const sig = ext.signature;
+  const raw: Uint8Array = (variant ? multi.value : sig).toU8a(true);
+  const isSphincs = raw.length === SPHINCS_SIG_LEN || /sphincs|slh/i.test(variant ?? "");
+  return {
+    scheme: isSphincs ? "SLH-DSA-SHA2-128s (SPHINCS+)" : variant ?? `${sig.toRawType?.() ?? "Unknown"}`,
+    bytes: raw.length,
+    postQuantum: isSphincs,
+    hex: u8aToHex(raw),
+  };
+}
+
+function timestampOf(block: SignedBlock["block"]): number | null {
+  for (const ext of block.extrinsics) {
+    if (ext.method.section === "timestamp" && ext.method.method === "set") {
+      return Number(ext.method.args[0].toString());
+    }
+  }
+  return null;
+}
+
+function summarize(api: ApiPromise, signed: SignedBlock, hash: string): BlockSummary {
+  const { header } = signed.block;
+  const { seal, author } = decodeDigest(header.digest.logs, ss58Of(api));
+  return {
+    number: header.number.toNumber(),
+    hash,
+    parentHash: header.parentHash.toHex(),
+    stateRoot: header.stateRoot.toHex(),
+    extrinsicsRoot: header.extrinsicsRoot.toHex(),
+    timestamp: timestampOf(signed.block),
+    extrinsicCount: signed.block.extrinsics.length,
+    seal,
+    author,
+  };
+}
+
+// ----- Queries -----
+
+async function blockAt(api: ApiPromise, n: number): Promise<BlockSummary> {
+  const hash = await api.rpc.chain.getBlockHash(n);
+  const signed = await api.rpc.chain.getBlock(hash);
+  return summarize(api, signed, hash.toHex());
+}
+
+/** Blocks [from, to] inclusive, newest first, fetched in parallel chunks. */
+export async function getBlockRange(rpcUrl: string, from: number, to: number): Promise<BlockSummary[]> {
+  const api = await getApi(rpcUrl);
+  const nums: number[] = [];
+  for (let i = to; i >= Math.max(0, from); i--) nums.push(i);
+  const out: BlockSummary[] = [];
+  for (let i = 0; i < nums.length; i += 25) {
+    out.push(...(await Promise.all(nums.slice(i, i + 25).map((n) => blockAt(api, n)))));
+  }
+  return out;
+}
+
+export async function getLatestBlocks(rpcUrl: string, count: number): Promise<BlockSummary[]> {
+  const api = await getApi(rpcUrl);
+  const head = (await api.rpc.chain.getHeader()).number.toNumber();
+  return getBlockRange(rpcUrl, head - count + 1, head);
 }
 
 export async function getBlock(
+  rpcUrl: string,
   hashOrNumber: string
-): Promise<{ block: BlockSummary; extrinsics: ExtrinsicInfo[] } | null> {
-  const api = await getApi();
+): Promise<{ block: BlockSummary; extrinsics: ExtrinsicInfo[]; canonical: boolean } | null> {
+  const api = await getApi(rpcUrl);
 
   let hash: string;
-  if (hashOrNumber.startsWith("0x")) {
+  if (/^0x[0-9a-fA-F]{64}$/.test(hashOrNumber)) {
     hash = hashOrNumber;
-  } else {
-    const num = parseInt(hashOrNumber, 10);
-    if (isNaN(num)) return null;
-    const h = await api.rpc.chain.getBlockHash(num);
+  } else if (/^\d+$/.test(hashOrNumber)) {
+    const h = await api.rpc.chain.getBlockHash(Number(hashOrNumber));
+    if (h.isEmpty) return null;
     hash = h.toHex();
+  } else {
+    return null;
   }
 
   try {
-    const signedBlock = await api.rpc.chain.getBlock(hash);
-    const header = signedBlock.block.header;
-    const number = header.number.toNumber();
-
+    const signed = await api.rpc.chain.getBlock(hash);
+    const block = summarize(api, signed, hash);
     const apiAt = await api.at(hash);
-    const events = await apiAt.query.system.events();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const events = (await apiAt.query.system.events()) as any;
 
-    let timestamp: number | null = null;
-    const extrinsics: ExtrinsicInfo[] = [];
-
-    signedBlock.block.extrinsics.forEach((ext, idx) => {
-      if (ext.method.section === "timestamp" && ext.method.method === "set") {
-        timestamp = Number(ext.method.args[0].toString());
-      }
-
-      // Check if extrinsic succeeded
+    const extrinsics: ExtrinsicInfo[] = signed.block.extrinsics.map((ext, idx) => {
       let success = true;
-      (events as any).forEach((record: any) => {
+      let error: string | null = null;
+      let fee: string | null = null;
+      const evs: ExtrinsicInfo["events"] = [];
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      events.forEach((record: any) => {
         const { event, phase } = record;
-        if (phase.isApplyExtrinsic && phase.asApplyExtrinsic.eq(idx)) {
-          if (api.events.system.ExtrinsicFailed.is(event)) {
-            success = false;
+        if (!(phase.isApplyExtrinsic && phase.asApplyExtrinsic.eq(idx))) return;
+        evs.push({ section: event.section, method: event.method, data: event.data.toHuman() });
+        if (event.section === "transactionPayment" && event.method === "TransactionFeePaid") {
+          fee = event.data[1].toString(); // (who, actual_fee, tip)
+        }
+        if (api.events.system.ExtrinsicFailed.is(event)) {
+          success = false;
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const dispatchError = event.data[0] as any;
+          if (dispatchError.isModule) {
+            const meta = api.registry.findMetaError(dispatchError.asModule);
+            error = `${meta.section}.${meta.name}`;
+          } else {
+            error = dispatchError.toString();
           }
         }
       });
-
-      extrinsics.push({
+      return {
         index: idx,
         hash: ext.hash.toHex(),
         section: ext.method.section,
         method: ext.method.method,
-        args: JSON.stringify(ext.method.args.map((a) => a.toHuman())),
+        args: ext.method.args.map((a) => a.toHuman()),
         signer: ext.isSigned ? ext.signer.toString() : null,
+        signature: signatureInfo(ext),
+        nonce: ext.isSigned ? ext.nonce.toNumber() : null,
+        tip: ext.isSigned ? ext.tip.toString() : null,
+        fee,
         success,
-      });
+        error,
+        events: evs,
+      };
     });
 
-    return {
-      block: {
-        number,
-        hash,
-        parentHash: header.parentHash.toHex(),
-        stateRoot: header.stateRoot.toHex(),
-        extrinsicsRoot: header.extrinsicsRoot.toHex(),
-        timestamp,
-        extrinsicCount: extrinsics.length,
-      },
-      extrinsics,
-    };
+    // Best-effort canonical check: the block at this height on the best chain.
+    const canonical = await api.rpc.chain.getBlockHash(block.number);
+    return { block, extrinsics, canonical: canonical.toHex() === hash };
   } catch {
     return null;
   }
 }
 
-export async function getAccountInfo(address: string) {
-  const api = await getApi();
+export async function getAccountInfo(rpcUrl: string, address: string) {
+  const api = await getApi(rpcUrl);
   try {
-    const account = await api.query.system.account(address);
-    const data = (account as any).data;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const account = (await api.query.system.account(address)) as any;
+    const data = account.data;
     return {
-      address,
-      nonce: (account as any).nonce.toNumber(),
-      free: data.free.toString(),
-      reserved: data.reserved.toString(),
-      frozen: data.frozen?.toString() || "0",
+      address: encodeAddress(decodeAddress(address), ss58Of(api)),
+      nonce: account.nonce.toNumber() as number,
+      free: data.free.toString() as string,
+      reserved: data.reserved.toString() as string,
+      frozen: (data.frozen ?? data.miscFrozen)?.toString() || "0",
     };
   } catch {
     return null;
   }
 }
 
-export async function getChainInfo() {
-  const api = await getApi();
-  const [chain, name, version, header, health] = await Promise.all([
+export async function getChainInfo(rpcUrl: string) {
+  const api = await getApi(rpcUrl);
+  const [chain, name, version, header, health, issuance] = await Promise.all([
     api.rpc.system.chain(),
     api.rpc.system.name(),
     api.rpc.system.version(),
     api.rpc.chain.getHeader(),
     api.rpc.system.health(),
+    api.query.balances.totalIssuance(),
   ]);
   return {
     chain: chain.toString(),
     nodeName: name.toString(),
     nodeVersion: version.toString(),
+    specVersion: api.runtimeVersion.specVersion.toNumber(),
     bestBlock: header.number.toNumber(),
     peers: health.peers.toNumber(),
     isSyncing: health.isSyncing.isTrue,
+    totalIssuance: issuance.toString(),
   };
+}
+
+/** Current work from the node's `mining_getWork` RPC. Null if the node is not mining. */
+export async function getMiningWork(rpcUrl: string): Promise<{ preHash: string; difficulty: bigint } | null> {
+  const { provider } = connect(rpcUrl);
+  await getApi(rpcUrl);
+  try {
+    const res = (await provider.send("mining_getWork", [])) as { pre_hash: string; difficulty: string };
+    return { preHash: res.pre_hash, difficulty: BigInt(res.difficulty) };
+  } catch {
+    return null;
+  }
+}
+
+/** Is this string a valid SS58 / hex account address? */
+export function isAddress(s: string): boolean {
+  try {
+    decodeAddress(s);
+    return true;
+  } catch {
+    return false;
+  }
 }

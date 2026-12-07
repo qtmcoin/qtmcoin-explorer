@@ -1,0 +1,61 @@
+# Self-hosted QTMCoin explorer: PostgreSQL + indexer + web frontend.
+#
+# Expects a QTMCoin node with WebSocket RPC reachable from both the indexer
+# container and your browser. Defaults assume a node on the host at :9944
+# (e.g. `qtmcoin-node --dev --mine`). For a remote node set NODE_WS_URL.
+#
+#   docker compose up -d --build
+#   open http://localhost:3000
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: qtmcoin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-qtmcoin}
+      POSTGRES_DB: qtmcoin_explorer
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qtmcoin -d qtmcoin_explorer"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  indexer:
+    build: ./indexer
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://qtmcoin:${POSTGRES_PASSWORD:-qtmcoin}@postgres:5432/qtmcoin_explorer
+      # Node as seen from inside the container.
+      RPC_URL: ${INDEXER_NODE_WS_URL:-ws://host.docker.internal:9944}
+      PORT: 4000
+      START_BLOCK: ${START_BLOCK:-0}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${INDEXER_PORT:-4000}:4000"
+
+  explorer:
+    build:
+      context: .
+      args:
+        NEXT_PUBLIC_DEFAULT_NETWORK: ${DEFAULT_NETWORK:-local}
+        # Both URLs are used by the *browser*, so they must be reachable from it.
+        NEXT_PUBLIC_RPC_URL: ${NODE_WS_URL:-ws://127.0.0.1:9944}
+        NEXT_PUBLIC_INDEXER_URL: ${PUBLIC_INDEXER_URL:-http://127.0.0.1:4000}
+        NEXT_PUBLIC_SITE_URL: ${SITE_URL:-http://localhost:3000}
+    restart: unless-stopped
+    depends_on:
+      - indexer
+    ports:
+      - "${EXPLORER_PORT:-3000}:3000"
+
+volumes:
+  pgdata:

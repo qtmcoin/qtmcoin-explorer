@@ -1,96 +1,192 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
-import { getAccountInfo } from "@/lib/api";
+import { useState } from "react";
+import { getAccountInfo, isAddress } from "@/lib/api";
+import { formatBalance, formatNumber, relativeTime, shortHash } from "@/lib/format";
+import { indexer } from "@/lib/indexer";
+import { useNetwork } from "@/components/Providers";
+import { Badge, Card, CopyButton, ErrorState, IndexerRequired, Loading, PageTitle, Pager, StatCard, usePolling } from "@/components/ui";
 
-interface AccountData {
-  address: string;
-  nonce: number;
-  free: string;
-  reserved: string;
-  frozen: string;
-}
+const LIMIT = 25;
 
 export default function AddressPage() {
   const params = useParams();
-  const address = params.id as string;
-  const [account, setAccount] = useState<AccountData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const address = decodeURIComponent(params.id as string);
+  const { network } = useNetwork();
+  const valid = isAddress(address);
 
-  useEffect(() => {
-    async function load() {
-      try {
-        const data = await getAccountInfo(address);
-        if (data) {
-          setAccount(data);
-        } else {
-          setError("Account not found");
-        }
-      } catch {
-        setError("Failed to load account");
-      } finally {
-        setLoading(false);
-      }
-    }
-    load();
-  }, [address]);
+  const { data: account, error, loading } = usePolling(
+    async () => (valid ? getAccountInfo(network.rpcUrl, address) : null),
+    15_000,
+    [network.rpcUrl, address]
+  );
 
-  if (loading) {
-    return <p className="text-[var(--text-secondary)] text-center py-12">Loading...</p>;
-  }
-
-  if (error || !account) {
+  if (!valid) {
     return (
-      <div className="card text-center py-12">
-        <p className="text-red-400">{error || "Account not found"}</p>
-      </div>
+      <ErrorState title="Invalid address">
+        <code className="break-all">{address}</code> is not a valid account address.
+      </ErrorState>
     );
   }
+  if (loading && !account) return <Loading what="Loading account" />;
+  if (error || !account) return <ErrorState title="Could not load account">{error ?? "Account query failed"}</ErrorState>;
+
+  const total = BigInt(account.free) + BigInt(account.reserved);
 
   return (
-    <div>
-      <h1 className="text-2xl font-bold mb-6">Account</h1>
+    <div className="space-y-6">
+      <PageTitle>Account</PageTitle>
+      <Card>
+        <p className="label mb-1">Address</p>
+        <p>
+          <span className="hash text-sm">{account.address}</span>
+          <CopyButton text={account.address} />
+        </p>
+        <p className="text-sm mt-2">
+          <Link href={`/miner/${account.address}`}>Mining activity →</Link>
+        </p>
+      </Card>
 
-      <div className="card">
-        <div className="space-y-4">
-          <div>
-            <p className="text-[var(--text-secondary)] text-xs uppercase tracking-wider mb-1">
-              Address
-            </p>
-            <p className="hash text-base">{account.address}</p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 pt-4 border-t border-[var(--border)]">
-            <BalanceItem label="Free Balance" value={formatBalance(account.free)} />
-            <BalanceItem label="Reserved" value={formatBalance(account.reserved)} />
-            <BalanceItem label="Frozen" value={formatBalance(account.frozen)} />
-            <BalanceItem label="Nonce" value={account.nonce.toString()} />
-          </div>
-        </div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <StatCard label="Total Balance" value={formatBalance(total)} />
+        <StatCard label="Transferable" value={formatBalance(account.free)} sub={BigInt(account.frozen) > 0n ? `${formatBalance(account.frozen)} frozen` : undefined} />
+        <StatCard label="Reserved" value={formatBalance(account.reserved)} />
+        <StatCard label="Nonce" value={formatNumber(account.nonce)} sub="transactions sent" />
       </div>
+
+      {network.indexerUrl ? (
+        <History indexerUrl={network.indexerUrl} address={account.address} />
+      ) : (
+        <IndexerRequired feature="Transaction history" />
+      )}
     </div>
   );
 }
 
-function BalanceItem({ label, value }: { label: string; value: string }) {
+function History({ indexerUrl, address }: { indexerUrl: string; address: string }) {
+  const [tab, setTab] = useState<"tx" | "transfers">("tx");
+  const [offset, setOffset] = useState(0);
+  const switchTab = (t: "tx" | "transfers") => {
+    setTab(t);
+    setOffset(0);
+  };
+
+  const { data, error, loading } = usePolling(
+    async () =>
+      tab === "tx"
+        ? { tab, ...(await indexer.accountExtrinsics(indexerUrl, address, offset, LIMIT)) }
+        : { tab, ...(await indexer.accountTransfers(indexerUrl, address, offset, LIMIT)) },
+    15_000,
+    [indexerUrl, address, tab, offset]
+  );
+
   return (
-    <div>
-      <p className="text-[var(--text-secondary)] text-xs uppercase tracking-wider mb-1">
-        {label}
-      </p>
-      <p className="text-lg font-semibold">{value}</p>
-    </div>
+    <Card
+      title={
+        <span className="seg" role="tablist">
+          <button role="tab" aria-selected={tab === "tx"} className={tab === "tx" ? "on" : ""} onClick={() => switchTab("tx")}>
+            Transactions
+          </button>
+          <button
+            role="tab"
+            aria-selected={tab === "transfers"}
+            className={tab === "transfers" ? "on" : ""}
+            onClick={() => switchTab("transfers")}
+          >
+            Transfers
+          </button>
+        </span>
+      }
+      action={data && data.tab === tab ? <span className="text-muted text-xs">{formatNumber(data.total)} total</span> : null}
+    >
+      {error && <p className="text-[var(--danger)] text-sm mb-3">Indexer error: {error}</p>}
+      {(loading && !data) || !data || data.tab !== tab ? (
+        <Loading />
+      ) : data.total === 0 ? (
+        <p className="text-muted text-center py-8">No {tab === "tx" ? "transactions" : "transfers"} found.</p>
+      ) : (
+        <>
+          <div className="overflow-x-auto -mx-2">
+            {"extrinsics" in data ? (
+              <table>
+                <thead>
+                  <tr>
+                    <th>Extrinsic</th>
+                    <th>Call</th>
+                    <th className="num">Fee</th>
+                    <th>Result</th>
+                    <th>Time</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.extrinsics.map((e) => (
+                    <tr key={`${e.block_number}-${e.idx}`}>
+                      <td>
+                        <Link href={`/extrinsic/${e.block_number}-${e.idx}`}>
+                          {e.block_number}-{e.idx}
+                        </Link>
+                      </td>
+                      <td>
+                        <span className="badge badge-info">
+                          {e.section}.{e.method}
+                        </span>
+                      </td>
+                      <td className="num">{e.fee ? formatBalance(e.fee, 6) : "—"}</td>
+                      <td>
+                        <Badge ok={e.success}>{e.success ? "Success" : "Failed"}</Badge>
+                      </td>
+                      <td className="text-muted">{relativeTime(e.timestamp)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <table>
+                <thead>
+                  <tr>
+                    <th>Block</th>
+                    <th>Direction</th>
+                    <th>Counterparty</th>
+                    <th className="num">Amount</th>
+                    <th>Time</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.transfers.map((t, i) => {
+                    const out = t.from_addr === address;
+                    const other = out ? t.to_addr : t.from_addr;
+                    return (
+                      <tr key={i}>
+                        <td>
+                          <Link href={t.extrinsic_idx !== null ? `/extrinsic/${t.block_number}-${t.extrinsic_idx}` : `/block/${t.block_number}`}>
+                            #{formatNumber(t.block_number)}
+                          </Link>
+                        </td>
+                        <td>
+                          <Badge ok={!out}>{out ? "Out" : "In"}</Badge>
+                        </td>
+                        <td>
+                          <Link href={`/address/${other}`} className="hash">
+                            {shortHash(other, 8, 6)}
+                          </Link>
+                        </td>
+                        <td className="num">
+                          {out ? "−" : "+"}
+                          {formatBalance(t.amount)}
+                        </td>
+                        <td className="text-muted">{relativeTime(t.timestamp)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+          <Pager offset={offset} limit={LIMIT} total={data.total} onChange={setOffset} />
+        </>
+      )}
+    </Card>
   );
-}
-
-function formatBalance(raw: string): string {
-  const n = BigInt(raw);
-  const decimals = BigInt(10 ** 18);
-  const whole = n / decimals;
-  const frac = n % decimals;
-  if (frac === 0n) return whole.toLocaleString() + " QTM";
-  const fracStr = frac.toString().padStart(18, "0").replace(/0+$/, "");
-  return `${whole.toLocaleString()}.${fracStr.slice(0, 4)} QTM`;
 }
