@@ -6,6 +6,7 @@ import { formatBalance, formatNumber } from "@/lib/format";
 import { indexer, type Range } from "@/lib/indexer";
 import { useNetwork } from "@/components/Providers";
 import { Card, IndexerRequired, Loading, PageTitle, RangeTabs, usePolling } from "@/components/ui";
+import { routes } from "@/lib/routes";
 
 export default function MinersPage() {
   const { network } = useNetwork();
@@ -51,7 +52,7 @@ export default function MinersPage() {
                       <tr key={m.address}>
                         <td className="num">{i + 1}</td>
                         <td>
-                          <Link href={`/miner/${m.address}`} className="hash">
+                          <Link href={routes.miner(m.address)} className="hash">
                             {m.address}
                           </Link>
                         </td>
@@ -59,7 +60,7 @@ export default function MinersPage() {
                         <td className="num">{((m.blocks / data.attributed) * 100).toFixed(2)}%</td>
                         <td className="num">{formatBalance(m.rewards, 2)}</td>
                         <td>
-                          <Link href={`/block/${m.last_block}`}>#{formatNumber(m.last_block)}</Link>
+                          <Link href={routes.block(m.last_block)}>#{formatNumber(m.last_block)}</Link>
                         </td>
                       </tr>
                     ))}

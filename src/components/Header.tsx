@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import { NETWORKS, type NetworkId } from "@/lib/config";
 import { useNetwork, useTheme } from "./Providers";
+import { BASE_PATH } from "@/lib/routes";
 
 const NAV = [
   { href: "/", label: "Blocks" },
@@ -33,7 +34,7 @@ export function Header() {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center gap-x-6 gap-y-3">
         <Link href="/" className="flex items-center gap-2 font-bold text-[var(--text-primary)] hover:no-underline shrink-0">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.svg" alt="" width={24} height={24} />
+          <img src={`${BASE_PATH}/logo.svg`} alt="" width={24} height={24} />
           <span>QTMCoin Explorer</span>
         </Link>
 

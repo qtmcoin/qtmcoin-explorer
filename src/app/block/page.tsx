@@ -1,16 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import { Suspense } from "react";
 import { getBlock } from "@/lib/api";
 import { blockReward } from "@/lib/emission";
 import { formatBalance, formatNumber, relativeTime, shortHash } from "@/lib/format";
 import { useNetwork } from "@/components/Providers";
 import { Badge, Card, CopyButton, ErrorState, Field, HashLink, Loading, PageTitle, usePolling } from "@/components/ui";
+import { routes } from "@/lib/routes";
 
-export default function BlockPage() {
-  const params = useParams();
-  const id = decodeURIComponent(params.id as string);
+function BlockPageContent() {
+  const id = useSearchParams().get("id")?.trim() ?? "";
   const { network } = useNetwork();
   const { data, error, loading } = usePolling(() => getBlock(network.rpcUrl, id), 0, [network.rpcUrl, id]);
 
@@ -38,11 +39,11 @@ export default function BlockPage() {
         </PageTitle>
         <div className="flex gap-2 mb-6">
           {block.number > 0 && (
-            <Link href={`/block/${block.number - 1}`} className="btn">
+            <Link href={routes.block(block.number - 1)} className="btn">
               ← Prev
             </Link>
           )}
-          <Link href={`/block/${block.number + 1}`} className="btn">
+          <Link href={routes.block(block.number + 1)} className="btn">
             Next →
           </Link>
         </div>
@@ -55,7 +56,7 @@ export default function BlockPage() {
             <CopyButton text={block.hash} />
           </Field>
           <Field label="Parent Hash">
-            <HashLink href={`/block/${block.parentHash}`} hash={block.parentHash} full />
+            <HashLink href={routes.block(block.parentHash)} hash={block.parentHash} full />
           </Field>
           <Field label="Timestamp">
             {block.timestamp ? (
@@ -68,7 +69,7 @@ export default function BlockPage() {
           </Field>
           <Field label="Miner">
             {block.author ? (
-              <Link href={`/miner/${block.author}`} className="hash">
+              <Link href={routes.miner(block.author)} className="hash">
                 {block.author}
               </Link>
             ) : (
@@ -115,12 +116,12 @@ export default function BlockPage() {
                 {extrinsics.map((ext) => (
                   <tr key={ext.index}>
                     <td>
-                      <Link href={`/extrinsic/${block.number}-${ext.index}`}>
+                      <Link href={routes.extrinsic(`${block.number}-${ext.index}`)}>
                         {block.number}-{ext.index}
                       </Link>
                     </td>
                     <td>
-                      <HashLink href={`/extrinsic/${block.number}-${ext.index}`} hash={ext.hash} />
+                      <HashLink href={routes.extrinsic(`${block.number}-${ext.index}`)} hash={ext.hash} />
                     </td>
                     <td>
                       <span className="badge badge-info">
@@ -129,7 +130,7 @@ export default function BlockPage() {
                     </td>
                     <td>
                       {ext.signer ? (
-                        <Link href={`/address/${ext.signer}`} className="hash">
+                        <Link href={routes.address(ext.signer)} className="hash">
                           {shortHash(ext.signer, 8, 6)}
                         </Link>
                       ) : (
@@ -156,5 +157,13 @@ export default function BlockPage() {
         )}
       </Card>
     </div>
+  );
+}
+
+export default function BlockPage() {
+  return (
+    <Suspense fallback={<Loading />}>
+      <BlockPageContent />
+    </Suspense>
   );
 }

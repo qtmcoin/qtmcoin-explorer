@@ -1,12 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import { Suspense } from "react";
 import { getBlock, type BlockSummary, type ExtrinsicInfo } from "@/lib/api";
 import { formatBalance, formatNumber, relativeTime } from "@/lib/format";
 import { indexer, IndexerError, type ExtrinsicRow } from "@/lib/indexer";
 import { useNetwork } from "@/components/Providers";
 import { Badge, Card, CopyButton, ErrorState, Field, IndexerRequired, Loading, PageTitle, usePolling } from "@/components/ui";
+import { routes } from "@/lib/routes";
 
 type Resolved =
   | { kind: "one"; block: BlockSummary; ext: ExtrinsicInfo }
@@ -14,9 +16,8 @@ type Resolved =
   | { kind: "none" }
   | { kind: "needs-indexer" };
 
-export default function ExtrinsicPage() {
-  const params = useParams();
-  const id = decodeURIComponent(params.id as string);
+function ExtrinsicPageContent() {
+  const id = useSearchParams().get("id")?.trim() ?? "";
   const { network } = useNetwork();
   const rpc = network.rpcUrl;
   const idx = network.indexerUrl;
@@ -73,7 +74,7 @@ export default function ExtrinsicPage() {
           <ul className="space-y-2">
             {data.rows.map((r) => (
               <li key={`${r.block_number}-${r.idx}`}>
-                <Link href={`/extrinsic/${r.block_number}-${r.idx}`}>
+                <Link href={routes.extrinsic(`${r.block_number}-${r.idx}`)}>
                   {r.block_number}-{r.idx}
                 </Link>{" "}
                 <span className="text-muted">
@@ -102,7 +103,7 @@ export default function ExtrinsicPage() {
             <CopyButton text={ext.hash} />
           </Field>
           <Field label="Block">
-            <Link href={`/block/${block.number}`}>#{formatNumber(block.number)}</Link>
+            <Link href={routes.block(block.number)}>#{formatNumber(block.number)}</Link>
             {block.timestamp && <span className="text-muted"> · {relativeTime(block.timestamp)}</span>}
           </Field>
           <Field label="Call">
@@ -116,7 +117,7 @@ export default function ExtrinsicPage() {
           </Field>
           <Field label="Signer">
             {ext.signer ? (
-              <Link href={`/address/${ext.signer}`} className="hash">
+              <Link href={routes.address(ext.signer)} className="hash">
                 {ext.signer}
               </Link>
             ) : (
@@ -187,5 +188,13 @@ export default function ExtrinsicPage() {
         )}
       </Card>
     </div>
+  );
+}
+
+export default function ExtrinsicPage() {
+  return (
+    <Suspense fallback={<Loading />}>
+      <ExtrinsicPageContent />
+    </Suspense>
   );
 }

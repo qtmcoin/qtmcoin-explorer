@@ -6,6 +6,7 @@ import { blockReward } from "@/lib/emission";
 import { formatBalance, formatDuration, formatHashrate, formatNumber, formatSI, relativeTime, shortHash } from "@/lib/format";
 import { useNetwork } from "@/components/Providers";
 import { Card, ErrorState, HashLink, StatCard, usePolling } from "@/components/ui";
+import { routes } from "@/lib/routes";
 
 export default function Home() {
   const { network } = useNetwork();
@@ -23,10 +24,14 @@ export default function Home() {
   if (error && !data) {
     return (
       <ErrorState title="Cannot connect to node">
-        <p>Make sure a QTMCoin node is running and reachable.</p>
-        <p className="mt-3">
-          RPC endpoint: <code>{rpc}</code>
+        <p>
+          This explorer runs entirely in your browser and reads directly from a QTMCoin node at <code>{rpc}</code>.
         </p>
+        <p className="mt-3">Start a local node that accepts connections from this page:</p>
+        <pre className="hash text-left inline-block mt-2 px-3 py-2 rounded-md bg-[var(--bg-primary)]">
+          qtmcoin-node --dev --rpc-cors all
+        </pre>
+        <p className="mt-3">Or choose another network / a custom RPC endpoint in the header.</p>
       </ErrorState>
     );
   }
@@ -94,15 +99,15 @@ export default function Home() {
                 {blocks.map((b) => (
                   <tr key={b.hash}>
                     <td>
-                      <Link href={`/block/${b.number}`}>#{formatNumber(b.number)}</Link>
+                      <Link href={routes.block(b.number)}>#{formatNumber(b.number)}</Link>
                     </td>
                     <td>
-                      <HashLink href={`/block/${b.hash}`} hash={b.hash} />
+                      <HashLink href={routes.block(b.hash)} hash={b.hash} />
                     </td>
                     <td className="num">{b.extrinsicCount}</td>
                     <td>
                       {b.author ? (
-                        <Link href={`/miner/${b.author}`} className="hash">
+                        <Link href={routes.miner(b.author)} className="hash">
                           {shortHash(b.author, 6, 6)}
                         </Link>
                       ) : (

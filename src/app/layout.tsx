@@ -20,9 +20,13 @@ export const metadata: Metadata = {
     siteName: "QTMCoin Explorer",
     title: "QTMCoin Explorer",
     description: "Blocks, transactions, accounts and mining statistics for the QTMCoin network.",
+    // Absolute URL: SITE_URL may include a sub-path (GitHub Pages), which a
+    // root-relative image path would drop.
+    images: [{ url: `${SITE_URL}/og.png`, width: 1200, height: 630, alt: "QTMCoin Explorer" }],
   },
   twitter: {
     card: "summary_large_image",
+    images: [`${SITE_URL}/og.png`],
     site: "@QTMCoin0x",
   },
 };

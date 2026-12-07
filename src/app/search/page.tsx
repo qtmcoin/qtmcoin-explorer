@@ -7,9 +7,10 @@ import { getBlock, isAddress } from "@/lib/api";
 import { indexer, type SearchResult } from "@/lib/indexer";
 import { useNetwork } from "@/components/Providers";
 import { Card, ErrorState, IndexerRequired, Loading, PageTitle, usePolling } from "@/components/ui";
+import { routes } from "@/lib/routes";
 
 const hrefFor = (r: SearchResult) =>
-  r.type === "block" ? `/block/${r.id}` : r.type === "extrinsic" ? `/extrinsic/${r.id}` : `/address/${r.id}`;
+  r.type === "block" ? routes.block(r.id) : r.type === "extrinsic" ? routes.extrinsic(r.id) : routes.address(r.id);
 
 function SearchResults() {
   const q = useSearchParams().get("q")?.trim() ?? "";

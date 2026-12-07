@@ -1,19 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import { Suspense } from "react";
 import { useState } from "react";
 import { getAccountInfo, isAddress } from "@/lib/api";
 import { formatBalance, formatNumber, relativeTime, shortHash } from "@/lib/format";
 import { indexer } from "@/lib/indexer";
 import { useNetwork } from "@/components/Providers";
 import { Badge, Card, CopyButton, ErrorState, IndexerRequired, Loading, PageTitle, Pager, StatCard, usePolling } from "@/components/ui";
+import { routes } from "@/lib/routes";
 
 const LIMIT = 25;
 
-export default function AddressPage() {
-  const params = useParams();
-  const address = decodeURIComponent(params.id as string);
+function AddressPageContent() {
+  const address = useSearchParams().get("id")?.trim() ?? "";
   const { network } = useNetwork();
   const valid = isAddress(address);
 
@@ -45,7 +46,7 @@ export default function AddressPage() {
           <CopyButton text={account.address} />
         </p>
         <p className="text-sm mt-2">
-          <Link href={`/miner/${account.address}`}>Mining activity →</Link>
+          <Link href={routes.miner(account.address)}>Mining activity →</Link>
         </p>
       </Card>
 
@@ -124,7 +125,7 @@ function History({ indexerUrl, address }: { indexerUrl: string; address: string 
                   {data.extrinsics.map((e) => (
                     <tr key={`${e.block_number}-${e.idx}`}>
                       <td>
-                        <Link href={`/extrinsic/${e.block_number}-${e.idx}`}>
+                        <Link href={routes.extrinsic(`${e.block_number}-${e.idx}`)}>
                           {e.block_number}-{e.idx}
                         </Link>
                       </td>
@@ -160,7 +161,7 @@ function History({ indexerUrl, address }: { indexerUrl: string; address: string 
                     return (
                       <tr key={i}>
                         <td>
-                          <Link href={t.extrinsic_idx !== null ? `/extrinsic/${t.block_number}-${t.extrinsic_idx}` : `/block/${t.block_number}`}>
+                          <Link href={t.extrinsic_idx !== null ? routes.extrinsic(`${t.block_number}-${t.extrinsic_idx}`) : routes.block(t.block_number)}>
                             #{formatNumber(t.block_number)}
                           </Link>
                         </td>
@@ -168,7 +169,7 @@ function History({ indexerUrl, address }: { indexerUrl: string; address: string 
                           <Badge ok={!out}>{out ? "Out" : "In"}</Badge>
                         </td>
                         <td>
-                          <Link href={`/address/${other}`} className="hash">
+                          <Link href={routes.address(other)} className="hash">
                             {shortHash(other, 8, 6)}
                           </Link>
                         </td>
@@ -188,5 +189,13 @@ function History({ indexerUrl, address }: { indexerUrl: string; address: string 
         </>
       )}
     </Card>
+  );
+}
+
+export default function AddressPage() {
+  return (
+    <Suspense fallback={<Loading />}>
+      <AddressPageContent />
+    </Suspense>
   );
 }

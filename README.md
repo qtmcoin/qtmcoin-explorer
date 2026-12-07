@@ -35,7 +35,28 @@ npm run dev            # http://localhost:3000
 
 Requires a node with WebSocket RPC (default `ws://127.0.0.1:9944`), e.g. `qtmcoin-node --dev --mine`.
 
-## Full Stack (Docker Compose)
+## Live Site (GitHub Pages)
+
+https://qtmcoin.github.io/qtmcoin-explorer/ — deployed by `.github/workflows/deploy.yml` on every push to `main`,
+the same way as the [documentation portal](https://qtmcoin.github.io/docs-site/).
+
+The site is a static export with no backend: it runs in the visitor's browser and connects directly to a node over
+WebSocket (default `ws://127.0.0.1:9944`, switchable in the header). Run a local node that accepts the page's origin:
+
+```bash
+qtmcoin-node --dev --rpc-cors all
+```
+
+Build the same static site locally:
+
+```bash
+STATIC_EXPORT=1 NEXT_PUBLIC_BASE_PATH=/qtmcoin-explorer npm run build   # output in ./out
+```
+
+Detail pages use query parameters (`/block/?id=42`, `/extrinsic/?id=42-1`, `/address/?id=…`) so every page can be
+pre-rendered.
+
+## Full Stack (Docker Compose, optional)
 
 ```bash
 docker compose up -d --build     # postgres + indexer + explorer

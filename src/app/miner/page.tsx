@@ -1,19 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import { Suspense } from "react";
 import { useState } from "react";
 import { formatBalance, formatNumber, formatSI, relativeTime } from "@/lib/format";
 import { indexer } from "@/lib/indexer";
 import { useNetwork } from "@/components/Providers";
 import { BarChart, DataTable } from "@/components/charts";
 import { Card, CopyButton, ErrorState, Field, HashLink, IndexerRequired, Loading, PageTitle, Pager, StatCard, usePolling } from "@/components/ui";
+import { routes } from "@/lib/routes";
 
 const LIMIT = 25;
 
-export default function MinerPage() {
-  const params = useParams();
-  const address = decodeURIComponent(params.id as string);
+function MinerPageContent() {
+  const address = useSearchParams().get("id")?.trim() ?? "";
   const { network } = useNetwork();
   const idx = network.indexerUrl;
   const [offset, setOffset] = useState(0);
@@ -51,7 +52,7 @@ export default function MinerPage() {
             <CopyButton text={data.address} />
           </Field>
           <Field label="Account">
-            <Link href={`/address/${data.address}`}>View balance & transactions →</Link>
+            <Link href={routes.address(data.address)}>View balance & transactions →</Link>
           </Field>
         </dl>
       </Card>
@@ -61,11 +62,11 @@ export default function MinerPage() {
         <StatCard label="Total Subsidy" value={data.rewards ? formatBalance(data.rewards, 2) : "—"} sub="per emission schedule" />
         <StatCard
           label="First Block"
-          value={data.first_block !== null ? <Link href={`/block/${data.first_block}`}>#{formatNumber(data.first_block)}</Link> : "—"}
+          value={data.first_block !== null ? <Link href={routes.block(data.first_block)}>#{formatNumber(data.first_block)}</Link> : "—"}
         />
         <StatCard
           label="Latest Block"
-          value={data.last_block !== null ? <Link href={`/block/${data.last_block}`}>#{formatNumber(data.last_block)}</Link> : "—"}
+          value={data.last_block !== null ? <Link href={routes.block(data.last_block)}>#{formatNumber(data.last_block)}</Link> : "—"}
         />
       </div>
 
@@ -105,10 +106,10 @@ export default function MinerPage() {
                   {data.blocksList.map((b) => (
                     <tr key={b.number}>
                       <td>
-                        <Link href={`/block/${b.number}`}>#{formatNumber(b.number)}</Link>
+                        <Link href={routes.block(b.number)}>#{formatNumber(b.number)}</Link>
                       </td>
                       <td>
-                        <HashLink href={`/block/${b.hash}`} hash={b.hash} />
+                        <HashLink href={routes.block(b.hash)} hash={b.hash} />
                       </td>
                       <td className="num">{b.extrinsic_count}</td>
                       <td className="num">{b.difficulty ? formatSI(Number(b.difficulty)) : "—"}</td>
@@ -124,5 +125,13 @@ export default function MinerPage() {
         )}
       </Card>
     </div>
+  );
+}
+
+export default function MinerPage() {
+  return (
+    <Suspense fallback={<Loading />}>
+      <MinerPageContent />
+    </Suspense>
   );
 }
