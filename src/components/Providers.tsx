@@ -124,4 +124,4 @@ export function useTheme(): ThemeCtx {
 }
 
 /** Inline script for <head>: apply the saved theme before first paint (no flash). */
-export const THEME_INIT_SCRIPT = `(function(){try{var t=JSON.parse(localStorage.getItem('${THEME_KEY}'));if(t!=='light'&&t!=='dark'){t=window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'}document.documentElement.dataset.theme=t}catch(e){document.documentElement.dataset.theme='dark'}})();`;
+export const THEME_INIT_SCRIPT = `(function(){try{var t=JSON.parse(localStorage.getItem('${THEME_KEY}'));if(t!=='light'&&t!=='dark'){t='dark'}document.documentElement.dataset.theme=t}catch(e){document.documentElement.dataset.theme='dark'}})();`;
