@@ -4,11 +4,11 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { useState } from "react";
-import { getAccountInfo, isAddress } from "@/lib/api";
+import { getAccountInfo, getRecentTransfers, isAddress } from "@/lib/api";
 import { formatBalance, formatNumber, relativeTime, shortHash } from "@/lib/format";
 import { indexer } from "@/lib/indexer";
 import { useNetwork } from "@/components/Providers";
-import { Badge, Card, CopyButton, ErrorState, IndexerRequired, Loading, PageTitle, Pager, StatCard, usePolling } from "@/components/ui";
+import { Badge, Card, CopyButton, ErrorState, Loading, PageTitle, Pager, StatCard, usePolling } from "@/components/ui";
 import { routes } from "@/lib/routes";
 
 const LIMIT = 25;
@@ -60,9 +60,72 @@ function AddressPageContent() {
       {network.indexerUrl ? (
         <History indexerUrl={network.indexerUrl} address={account.address} />
       ) : (
-        <IndexerRequired feature="Transaction history" />
+        <RecentTransfers rpcUrl={network.rpcUrl} address={account.address} />
       )}
     </div>
+  );
+}
+
+const RECENT_DEPTH = 500;
+
+/** No indexer: show this account's transfers found in the most recent blocks. */
+function RecentTransfers({ rpcUrl, address }: { rpcUrl: string; address: string }) {
+  const { data, error } = usePolling(
+    async () => (await getRecentTransfers(rpcUrl, RECENT_DEPTH, 1000)).filter((t) => t.from === address || t.to === address),
+    15_000,
+    [rpcUrl, address]
+  );
+  return (
+    <Card title="Recent Transfers" action={<span className="text-muted text-xs">last {RECENT_DEPTH} blocks</span>}>
+      {!data ? (
+        <p className="text-muted text-center py-8">{error ? `Could not load transfers: ${error}` : "Scanning recent blocks…"}</p>
+      ) : data.length === 0 ? (
+        <p className="text-muted text-center py-8">No transfers in the last {RECENT_DEPTH} blocks.</p>
+      ) : (
+        <div className="overflow-x-auto -mx-2">
+          <table>
+            <thead>
+              <tr>
+                <th>Extrinsic</th>
+                <th>Direction</th>
+                <th>Counterparty</th>
+                <th className="num">Amount</th>
+                <th>Time</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.map((t, i) => {
+                const out = t.from === address;
+                const other = out ? t.to : t.from;
+                return (
+                  <tr key={i}>
+                    <td>
+                      <Link href={t.extrinsicIndex !== null ? routes.extrinsic(`${t.block}-${t.extrinsicIndex}`) : routes.block(t.block)}>
+                        {t.extrinsicIndex !== null ? `${t.block}-${t.extrinsicIndex}` : `#${t.block}`}
+                      </Link>
+                    </td>
+                    <td>
+                      <Badge ok={!out}>{out ? "Out" : "In"}</Badge>
+                    </td>
+                    <td>
+                      <Link href={routes.address(other)} className="hash">
+                        {shortHash(other, 8, 6)}
+                      </Link>
+                    </td>
+                    <td className="num">
+                      {out ? "−" : "+"}
+                      {formatBalance(t.amount)}
+                    </td>
+                    <td className="text-muted">{relativeTime(t.timestamp)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="text-muted text-xs mt-3">Full history needs the explorer indexer.</p>
+    </Card>
   );
 }
 

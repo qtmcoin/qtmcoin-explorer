@@ -1,12 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { getChainInfo, getLatestBlocks, getMiningWork } from "@/lib/api";
+import { getChainInfo, getLatestBlocks, getMiningWork, getRecentTransfers } from "@/lib/api";
 import { blockReward } from "@/lib/emission";
 import { formatBalance, formatDuration, formatHashrate, formatNumber, formatSI, relativeTime, shortHash } from "@/lib/format";
 import { useNetwork } from "@/components/Providers";
 import { Card, ErrorState, HashLink, StatCard, usePolling } from "@/components/ui";
 import { routes } from "@/lib/routes";
+
+/** How many recent blocks the dashboard scans for transfers (no indexer needed). */
+const TRANSFER_DEPTH = 200;
 
 export default function Home() {
   const { network } = useNetwork();
@@ -20,6 +23,8 @@ export default function Home() {
     6000,
     [rpc]
   );
+
+  const transfers = usePolling(() => getRecentTransfers(rpc, TRANSFER_DEPTH, 10), 12_000, [rpc]);
 
   if (error && !data) {
     return (
@@ -81,6 +86,54 @@ export default function Home() {
         />
         <StatCard label="Node" value={info ? info.nodeName : "…"} sub={info ? `v${info.nodeVersion} · spec ${info.specVersion}` : undefined} />
       </div>
+
+      <Card
+        title="Latest Transfers"
+        action={<span className="text-muted text-xs">last {TRANSFER_DEPTH} blocks</span>}
+      >
+        {!transfers.data ? (
+          <p className="text-muted py-6 text-center">{transfers.error ? "Could not load transfers" : "Loading transfers…"}</p>
+        ) : transfers.data.length === 0 ? (
+          <p className="text-muted py-6 text-center">No transfers in the last {TRANSFER_DEPTH} blocks.</p>
+        ) : (
+          <div className="overflow-x-auto -mx-2">
+            <table>
+              <thead>
+                <tr>
+                  <th>Extrinsic</th>
+                  <th>From</th>
+                  <th>To</th>
+                  <th className="num">Amount</th>
+                  <th>Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                {transfers.data.map((t, i) => (
+                  <tr key={`${t.block}-${t.extrinsicIndex}-${i}`}>
+                    <td>
+                      <Link href={t.extrinsicIndex !== null ? routes.extrinsic(`${t.block}-${t.extrinsicIndex}`) : routes.block(t.block)}>
+                        {t.extrinsicIndex !== null ? `${t.block}-${t.extrinsicIndex}` : `#${t.block}`}
+                      </Link>
+                    </td>
+                    <td>
+                      <Link href={routes.address(t.from)} className="hash">
+                        {shortHash(t.from, 8, 6)}
+                      </Link>
+                    </td>
+                    <td>
+                      <Link href={routes.address(t.to)} className="hash">
+                        {shortHash(t.to, 8, 6)}
+                      </Link>
+                    </td>
+                    <td className="num font-semibold">{formatBalance(t.amount)}</td>
+                    <td className="text-muted">{relativeTime(t.timestamp)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
 
       <Card title="Latest Blocks" action={<Link href="/mining" className="text-sm">Mining dashboard →</Link>}>
         {blocks.length === 0 ? (

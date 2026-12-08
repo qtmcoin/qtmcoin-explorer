@@ -201,6 +201,54 @@ export async function getLatestBlocks(rpcUrl: string, count: number): Promise<Bl
   return getBlockRange(rpcUrl, head - count + 1, head);
 }
 
+export interface RecentTransfer {
+  block: number;
+  extrinsicIndex: number | null;
+  from: string;
+  to: string;
+  amount: string;
+  timestamp: number | null;
+}
+
+/**
+ * balances.Transfer events from the last `depth` blocks, newest first.
+ * Works without an indexer by reading events straight from the node.
+ */
+export async function getRecentTransfers(rpcUrl: string, depth: number, limit = 20): Promise<RecentTransfer[]> {
+  const api = await getApi(rpcUrl);
+  const head = (await api.rpc.chain.getHeader()).number.toNumber();
+  const nums: number[] = [];
+  for (let n = head; n >= Math.max(1, head - depth + 1); n--) nums.push(n);
+  const out: RecentTransfer[] = [];
+  for (let i = 0; i < nums.length && out.length < limit; i += 25) {
+    const chunk = await Promise.all(
+      nums.slice(i, i + 25).map(async (n) => {
+        const hash = await api.rpc.chain.getBlockHash(n);
+        const apiAt = await api.at(hash);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const [events, now] = (await Promise.all([apiAt.query.system.events(), apiAt.query.timestamp.now()])) as any[];
+        const found: RecentTransfer[] = [];
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        events.forEach((r: any) => {
+          if (r.event.section !== "balances" || r.event.method !== "Transfer") return;
+          const [from, to, amount] = r.event.data;
+          found.push({
+            block: n,
+            extrinsicIndex: r.phase.isApplyExtrinsic ? r.phase.asApplyExtrinsic.toNumber() : null,
+            from: from.toString(),
+            to: to.toString(),
+            amount: amount.toString(),
+            timestamp: Number(now.toString()) || null,
+          });
+        });
+        return found;
+      })
+    );
+    for (const f of chunk) out.push(...f);
+  }
+  return out.slice(0, limit);
+}
+
 export async function getBlock(
   rpcUrl: string,
   hashOrNumber: string
