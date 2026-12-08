@@ -31,6 +31,9 @@ export default function Home() {
         <pre className="hash text-left inline-block mt-2 px-3 py-2 rounded-md bg-[var(--bg-primary)]">
           qtmcoin-node --dev --rpc-cors all
         </pre>
+        <p className="mt-3">
+          If your browser asks whether this site may access devices on your local network, choose <strong>Allow</strong>.
+        </p>
         <p className="mt-3">Or choose another network / a custom RPC endpoint in the header.</p>
       </ErrorState>
     );
