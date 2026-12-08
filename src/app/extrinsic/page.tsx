@@ -130,6 +130,39 @@ function ExtrinsicPageContent() {
         </dl>
       </Card>
 
+      {ext.transfers.length > 0 && (
+        <Card title={`Transfers (${ext.transfers.length})`}>
+          <div className="overflow-x-auto -mx-2">
+            <table>
+              <thead>
+                <tr>
+                  <th>From</th>
+                  <th>To</th>
+                  <th className="num">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ext.transfers.map((t, i) => (
+                  <tr key={i}>
+                    <td>
+                      <Link href={routes.address(t.from)} className="hash">
+                        {t.from}
+                      </Link>
+                    </td>
+                    <td>
+                      <Link href={routes.address(t.to)} className="hash">
+                        {t.to}
+                      </Link>
+                    </td>
+                    <td className="num font-semibold">{formatBalance(t.amount, 12)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+
       {ext.signature && (
         <Card title="Signature">
           <dl>

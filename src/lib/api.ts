@@ -87,6 +87,8 @@ export interface ExtrinsicInfo {
   nonce: number | null;
   tip: string | null;
   fee: string | null;
+  /** balances.Transfer events emitted by this extrinsic (raw amounts). */
+  transfers: { from: string; to: string; amount: string }[];
   success: boolean;
   error: string | null;
   events: { section: string; method: string; data: unknown }[];
@@ -227,6 +229,7 @@ export async function getBlock(
       let success = true;
       let error: string | null = null;
       let fee: string | null = null;
+      const transfers: ExtrinsicInfo["transfers"] = [];
       const evs: ExtrinsicInfo["events"] = [];
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       events.forEach((record: any) => {
@@ -235,6 +238,9 @@ export async function getBlock(
         evs.push({ section: event.section, method: event.method, data: event.data.toHuman() });
         if (event.section === "transactionPayment" && event.method === "TransactionFeePaid") {
           fee = event.data[1].toString(); // (who, actual_fee, tip)
+        }
+        if (event.section === "balances" && event.method === "Transfer") {
+          transfers.push({ from: event.data[0].toString(), to: event.data[1].toString(), amount: event.data[2].toString() });
         }
         if (api.events.system.ExtrinsicFailed.is(event)) {
           success = false;
@@ -259,6 +265,7 @@ export async function getBlock(
         nonce: ext.isSigned ? ext.nonce.toNumber() : null,
         tip: ext.isSigned ? ext.tip.toString() : null,
         fee,
+        transfers,
         success,
         error,
         events: evs,

@@ -96,7 +96,19 @@ function BlockPageContent() {
         </dl>
       </Card>
 
-      <Card title={`Extrinsics (${extrinsics.length})`}>
+      <Card
+        title={`Extrinsics (${extrinsics.length})`}
+        action={
+          <span className="text-muted text-sm">
+            {(() => {
+              const ts = extrinsics.flatMap((e) => e.transfers);
+              if (ts.length === 0) return "No transfers in this block";
+              const total = ts.reduce((sum, t) => sum + BigInt(t.amount), 0n);
+              return `${ts.length} transfer${ts.length > 1 ? "s" : ""} · ${formatBalance(total)} total`;
+            })()}
+          </span>
+        }
+      >
         {extrinsics.length === 0 ? (
           <p className="text-muted text-center py-6">No extrinsics</p>
         ) : (
@@ -108,6 +120,7 @@ function BlockPageContent() {
                   <th>Hash</th>
                   <th>Call</th>
                   <th>Signer</th>
+                  <th className="num">Value</th>
                   <th>Signature</th>
                   <th>Result</th>
                 </tr>
@@ -135,6 +148,13 @@ function BlockPageContent() {
                         </Link>
                       ) : (
                         <span className="text-muted">inherent</span>
+                      )}
+                    </td>
+                    <td className="num">
+                      {ext.transfers.length > 0 ? (
+                        formatBalance(ext.transfers.reduce((sum, t) => sum + BigInt(t.amount), 0n))
+                      ) : (
+                        <span className="text-muted">—</span>
                       )}
                     </td>
                     <td className="text-xs">
