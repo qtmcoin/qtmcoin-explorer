@@ -36,7 +36,7 @@ export default function Home() {
         </p>
         <p className="mt-3">Start a local node that accepts connections from this page:</p>
         <pre className="hash text-left inline-block mt-2 px-3 py-2 rounded-md bg-[var(--bg-primary)]">
-          qtmcoin-node --dev --rpc-cors all
+          qtmcoin-node --dev --base-path ./qtmcoin-data --rpc-cors all
         </pre>
         <p className="mt-3">
           If your browser asks whether this site may access devices on your local network, choose <strong>Allow</strong>.
@@ -157,7 +157,21 @@ export default function Home() {
                 </tr>
               </thead>
               <tbody>
-                {blocks.map((b) => (
+                {blocks.map((b) =>
+                  b.number === 0 ? (
+                    <tr key={b.hash}>
+                      <td>
+                        <Link href={routes.block(0)}>#0</Link>
+                      </td>
+                      <td>
+                        <HashLink href={routes.block(b.hash)} hash={b.hash} />
+                      </td>
+                      <td colSpan={5} className="text-muted">
+                        <span className="badge badge-info mr-2">Genesis</span>
+                        First block, created when the chain starts — it has no transactions, miner or reward.
+                      </td>
+                    </tr>
+                  ) : (
                   <tr key={b.hash}>
                     <td>
                       <Link href={routes.block(b.number)}>#{formatNumber(b.number)}</Link>
@@ -196,7 +210,8 @@ export default function Home() {
                     </td>
                     <td className="text-muted">{relativeTime(b.timestamp)}</td>
                   </tr>
-                ))}
+                  )
+                )}
               </tbody>
             </table>
           </div>

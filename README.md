@@ -33,7 +33,11 @@ npm install
 npm run dev            # http://localhost:3000
 ```
 
-Requires a node with WebSocket RPC (default `ws://127.0.0.1:9944`), e.g. `qtmcoin-node --dev --mine`.
+Requires a node with WebSocket RPC (default `ws://127.0.0.1:9944`), e.g.
+`qtmcoin-node --dev --base-path ./qtmcoin-data --mine`.
+
+> Always pass `--base-path`. `--dev` on its own implies `--tmp`, which deletes the whole chain (blocks, transfers,
+> balances) every time the node stops.
 
 ## Live Site (GitHub Pages)
 
@@ -44,7 +48,7 @@ The site is a static export with no backend: it runs in the visitor's browser an
 WebSocket (default `ws://127.0.0.1:9944`, switchable in the header). Run a local node that accepts the page's origin:
 
 ```bash
-qtmcoin-node --dev --rpc-cors all
+qtmcoin-node --dev --base-path ./qtmcoin-data --rpc-cors all
 ```
 
 Build the same static site locally:

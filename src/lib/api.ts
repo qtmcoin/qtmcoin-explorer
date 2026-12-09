@@ -30,6 +30,23 @@ function connect(rpcUrl: string): Conn {
   });
   const conn = { api, provider };
   conns.set(rpcUrl, conn);
+
+  // The endpoint may come back running a different chain spec (new genesis).
+  // After a reconnect, compare genesis hashes and drop the stale connection so
+  // the next poll starts clean. (Block data is keyed by block hash, so a reset
+  // dev chain with the same genesis can never show stale cached events.)
+  let connects = 0;
+  provider.on("connected", () => {
+    if (++connects === 1) return; // initial connect
+    Promise.all([api, provider.send("chain_getBlockHash", [0])])
+      .then(([a, genesis]) => {
+        if (genesis !== a.genesisHash.toHex()) {
+          eventCache.clear();
+          disconnect(rpcUrl);
+        }
+      })
+      .catch(() => {});
+  });
   api.catch(() => {
     // Forget failed connections so the next call retries from scratch.
     conns.delete(rpcUrl);

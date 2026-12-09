@@ -72,7 +72,7 @@ function BlockPageContent() {
                 {block.author}
               </Link>
             ) : (
-              <span className="text-muted">Not recorded in block</span>
+              <span className="text-muted">{block.number === 0 ? "None (genesis block)" : "Not recorded in block"}</span>
             )}
           </Field>
           <Field label="Block Reward">

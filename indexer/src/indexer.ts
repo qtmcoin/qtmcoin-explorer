@@ -17,6 +17,24 @@ const log = (...a: unknown[]) => console.log(new Date().toISOString(), "[indexer
 
 class ReorgDetected extends Error {}
 
+const CONNECT_TIMEOUT_MS = 5000;
+
+function withTimeout<T>(p: Promise<T>, ms: number, msg: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(msg)), ms);
+    p.then(
+      (v) => {
+        clearTimeout(t);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(t);
+        reject(e);
+      }
+    );
+  });
+}
+
 /**
  * Read an event field by its metadata name, falling back to position only when
  * the event has exactly the expected arity; null if the shape is unexpected.
@@ -55,17 +73,94 @@ export class Indexer {
     return this.api.registry.chainSS58 ?? 42;
   }
 
-  async start() {
-    this.provider = new WsProvider(this.rpcUrl, 2500);
-    this.api = await ApiPromise.create({ provider: this.provider, noInitWarn: true });
-    log(`connected to ${this.rpcUrl} (${(await this.api.rpc.system.chain()).toString()})`);
+  private connected = false;
+  private reconnecting = false;
 
-    await this.api.rpc.chain.subscribeNewHeads(async (header) => {
-      this.chainHeight = header.number.toNumber();
-      await this.sampleDifficulty(this.chainHeight + 1);
-      this.trigger();
-    });
-    this.trigger();
+  async start() {
+    await this.connect();
+    // Safety net: re-check the chain periodically even if head subscriptions stall.
+    setInterval(() => this.connected && this.trigger(), 30_000);
+  }
+
+  /**
+   * Connect with a fresh API instance and re-subscribe to new heads. On
+   * disconnect (e.g. the node restarts) reconnect from scratch; previously the
+   * head subscription silently died and the indexer stopped following the chain.
+   * A restarted dev chain keeps the same genesis but every later block differs,
+   * which rollbackDivergedTip() detects and repairs.
+   */
+  private async connect(): Promise<void> {
+    for (;;) {
+      try {
+        const provider = new WsProvider(this.rpcUrl, false);
+        let api: ApiPromise;
+        try {
+          // provider.connect() can hang forever when the node is down; bound every attempt.
+          api = await withTimeout(
+            (async () => {
+              await provider.connect();
+              await provider.isReady;
+              return ApiPromise.create({ provider, noInitWarn: true, throwOnConnect: true });
+            })(),
+            CONNECT_TIMEOUT_MS,
+            "connect timed out"
+          );
+        } catch (e) {
+          provider.disconnect().catch(() => {});
+          throw e;
+        }
+        this.provider = provider;
+        this.api = api;
+        this.connected = true;
+        log(`connected to ${this.rpcUrl} (${(await api.rpc.system.chain()).toString()})`);
+
+        provider.on("disconnected", () => {
+          if (!this.connected || this.provider !== provider) return;
+          this.connected = false;
+          log("node disconnected; reconnecting");
+          api.disconnect().catch(() => {});
+          this.scheduleReconnect();
+        });
+
+        await this.checkGenesis();
+        await api.rpc.chain.subscribeNewHeads(async (header) => {
+          this.chainHeight = header.number.toNumber();
+          await this.sampleDifficulty(this.chainHeight + 1);
+          this.trigger();
+        });
+        this.trigger();
+        return;
+      } catch (e) {
+        log(`connect failed: ${(e as Error).message}; retrying in 3s`);
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+    }
+  }
+
+  private scheduleReconnect() {
+    if (this.reconnecting) return;
+    this.reconnecting = true;
+    setTimeout(() => {
+      this.connect().finally(() => (this.reconnecting = false));
+    }, 2500);
+  }
+
+  /** If the node now runs a different chain spec (new genesis), discard everything indexed from the old one. */
+  private async checkGenesis() {
+    const genesis = this.api.genesisHash.toHex();
+    const { rows } = await pool.query<{ value: string }>("SELECT value FROM meta WHERE key = 'genesis_hash'");
+    const known = rows[0]?.value;
+    if (known && known !== genesis) {
+      log(`chain reset detected (genesis ${known.slice(0, 10)}… -> ${genesis.slice(0, 10)}…); clearing indexed data`);
+      await pool.query("DELETE FROM blocks"); // cascades to extrinsics, events, transfers
+      await pool.query("DELETE FROM difficulty_samples");
+    }
+    if (known !== genesis) {
+      await pool.query(
+        "INSERT INTO meta (key, value) VALUES ('genesis_hash', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+        [genesis]
+      );
+    }
   }
 
   /** Coalesce triggers: at most one sync running, at most one queued. */
@@ -109,6 +204,7 @@ export class Indexer {
   }
 
   private async sync() {
+    if (!this.connected) return;
     const best = (await this.api.rpc.chain.getHeader()).number.toNumber();
     this.chainHeight = Math.max(this.chainHeight, best);
 
@@ -143,6 +239,10 @@ export class Indexer {
 
   /** Delete stored blocks that are no longer on the best chain. */
   private async rollbackDivergedTip(best: number) {
+    // Anything above the node's best block is no longer on its chain (e.g. after a
+    // dev chain was reset); drop it in one statement instead of 32 rows per sync.
+    const above = await pool.query("DELETE FROM blocks WHERE number > $1", [best]);
+    if (above.rowCount) log(`chain is shorter than indexed data: removed ${above.rowCount} blocks above #${best}`);
     const { rows } = await pool.query<{ number: number; hash: string }>(
       "SELECT number, hash FROM blocks ORDER BY number DESC LIMIT $1",
       [REORG_CHECK_DEPTH]

@@ -2,7 +2,8 @@
 #
 # Expects a QTMCoin node with WebSocket RPC reachable from both the indexer
 # container and your browser. Defaults assume a node on the host at :9944
-# (e.g. `qtmcoin-node --dev --mine`). For a remote node set NODE_WS_URL.
+# (e.g. `qtmcoin-node --dev --base-path ./qtmcoin-data --mine`; never `--tmp`, which wipes
+# the chain on every restart). For a remote node set NODE_WS_URL.
 #
 #   docker compose up -d --build
 #   open http://localhost:3000
