@@ -1,9 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { getChainInfo, getLatestBlocks, getMiningWork, getRecentTransfers } from "@/lib/api";
-import { blockReward } from "@/lib/emission";
-import { formatBalance, formatDuration, formatHashrate, formatNumber, formatSI, relativeTime, shortHash } from "@/lib/format";
+import { getChainInfo, getLatestBlocks, getLatestReward, getMiningWork, getRecentTransfers } from "@/lib/api";
+import { formatBalance, formatDuration, formatNumber, formatSI, relativeTime, shortHash } from "@/lib/format";
 import { useNetwork } from "@/components/Providers";
 import { Card, ErrorState, HashLink, StatCard, usePolling } from "@/components/ui";
 import { routes } from "@/lib/routes";
@@ -17,8 +16,13 @@ export default function Home() {
 
   const { data, error } = usePolling(
     async () => {
-      const [info, blocks, work] = await Promise.all([getChainInfo(rpc), getLatestBlocks(rpc, 20), getMiningWork(rpc)]);
-      return { info, blocks, work };
+      const [info, blocks, work, latest] = await Promise.all([
+        getChainInfo(rpc),
+        getLatestBlocks(rpc, 20),
+        getMiningWork(rpc),
+        getLatestReward(rpc),
+      ]);
+      return { info, blocks, work, latest };
     },
     6000,
     [rpc]
@@ -52,7 +56,6 @@ export default function Home() {
       ? (timed[0].timestamp! - timed[timed.length - 1].timestamp!) / 1000 / (timed[0].number - timed[timed.length - 1].number)
       : null;
   const difficulty = data?.work ? Number(data.work.difficulty) : null;
-  const hashrate = difficulty !== null && avgBlockTime ? difficulty / avgBlockTime : null;
 
   return (
     <div className="space-y-6">
@@ -69,14 +72,17 @@ export default function Home() {
           sub={!data ? undefined : difficulty !== null ? "current template" : "node not mining"}
         />
         <StatCard
-          label="Est. Hashrate"
-          value={hashrate !== null ? formatHashrate(hashrate) : "—"}
-          sub="difficulty ÷ block time"
-        />
-        <StatCard
-          label="Block Subsidy"
-          value={info ? formatBalance(blockReward(info.bestBlock + 1), 4) : "…"}
-          sub={<Link href="/mining#emission">emission schedule →</Link>}
+          label="Miner Reward"
+          value={
+            !data ? "…" : data.latest.reward ? formatBalance(data.latest.reward.miner, 4) : "None"
+          }
+          sub={
+            !data ? undefined : data.latest.reward ? (
+              `+ ${formatBalance(data.latest.reward.dev, 4)} dev fund · block #${formatNumber(data.latest.block)}`
+            ) : (
+              "not minted in latest block"
+            )
+          }
         />
         <StatCard label="Total Issuance" value={info ? formatBalance(info.totalIssuance, 2) : "…"} sub="on-chain" />
         <StatCard
@@ -146,8 +152,9 @@ export default function Home() {
                   <th>Block</th>
                   <th>Hash</th>
                   <th className="num">Extrinsics</th>
+                  <th className="num">Transfers</th>
                   <th>Miner</th>
-                  <th className="num">Nonce</th>
+                  <th className="num">Miner Reward</th>
                   <th>Time</th>
                 </tr>
               </thead>
@@ -161,6 +168,16 @@ export default function Home() {
                       <HashLink href={routes.block(b.hash)} hash={b.hash} />
                     </td>
                     <td className="num">{b.extrinsicCount}</td>
+                    <td className="num">
+                      {b.activity && b.activity.transferCount > 0 ? (
+                        <Link href={routes.block(b.number)}>
+                          {formatBalance(b.activity.transferTotal)}
+                          {b.activity.transferCount > 1 ? ` (${b.activity.transferCount})` : ""}
+                        </Link>
+                      ) : (
+                        <span className="text-muted">—</span>
+                      )}
+                    </td>
                     <td>
                       {b.author ? (
                         <Link href={routes.miner(b.author)} className="hash">
@@ -170,7 +187,15 @@ export default function Home() {
                         <span className="text-muted">—</span>
                       )}
                     </td>
-                    <td className="num mono text-xs">{b.seal ? shortHash(b.seal.nonce, 8, 4) : "—"}</td>
+                    <td className="num">
+                      {b.activity?.reward ? (
+                        <span title={`miner ${formatBalance(b.activity.reward.miner, 12)} + dev fund ${formatBalance(b.activity.reward.dev, 12)}`}>
+                          {formatBalance(b.activity.reward.miner, 4)}
+                        </span>
+                      ) : (
+                        <span className="text-muted">—</span>
+                      )}
+                    </td>
                     <td className="text-muted">{relativeTime(b.timestamp)}</td>
                   </tr>
                 ))}

@@ -74,11 +74,6 @@ export function formatSI(v: number, digits = 2): string {
   return num + prefix;
 }
 
-/** 1234567 -> "1.23 MH/s" */
-export function formatHashrate(hps: number): string {
-  const [num, prefix] = siParts(hps, 2);
-  return `${num} ${prefix}H/s`;
-}
 
 export function formatNumber(n: number): string {
   return n.toLocaleString("en-US");

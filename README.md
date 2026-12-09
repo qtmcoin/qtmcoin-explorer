@@ -100,7 +100,7 @@ orphaned blocks on reorgs (it re-checks the top `REORG_CHECK_DEPTH` blocks, defa
 | `GET /api/extrinsics/:hashOrBlock-Index`   | Extrinsic lookup                                              |
 | `GET /api/accounts/:addr/extrinsics`       | Signed extrinsics by account (`limit`, `offset`)              |
 | `GET /api/accounts/:addr/transfers`        | Balance transfers in/out (`limit`, `offset`)                  |
-| `GET /api/mining?range=1h\|24h\|7d\|30d\|all` | Hashrate / difficulty / block-time series + histogram      |
+| `GET /api/mining?range=1h\|24h\|7d\|30d\|all` | Difficulty / block-time series + histogram                 |
 | `GET /api/miners?range&limit`              | Leaderboard by blocks found                                   |
 | `GET /api/miners/:addr`                    | Miner stats, daily blocks, reward history                     |
 | `GET /api/search?q=`                       | Block number/hash, extrinsic hash, address, or full-text call |
@@ -112,11 +112,11 @@ custom RPC/indexer pair; the choice is remembered per browser.
 
 ## Features
 
-- **Dashboard** — best block, avg block time, difficulty, estimated hashrate, subsidy, total issuance, latest blocks
-- **Mining** — hashrate, difficulty and block-time charts (1H–All), block-time distribution, emission schedule and
-  projected supply
+- **Dashboard** — best block, avg block time, difficulty, miner reward, total issuance, latest transfers, latest blocks
+  with per-block transfer value and miner reward
+- **Mining** — difficulty and block-time charts (1H–All), block-time distribution, latest block reward, total issuance
 - **Miners** — leaderboard and per-miner pages (blocks found per day, reward history)
-- **Block** — PoW nonce and work hash, miner, subsidy, extrinsics with signature scheme, orphan detection
+- **Block** — PoW nonce and work hash, miner, block reward split (miner / dev fund), transfers, orphan detection
 - **Extrinsic** — lookup by hash or `block-index`, args, fee, events, signature scheme and size
 - **Account** — balances, transaction and transfer history
 - **Search** — exact identifiers plus full-text search over calls
@@ -128,8 +128,9 @@ custom RPC/indexer pair; the choice is remembered per browser.
   recorded while the indexer runs against a mining node. Blocks indexed by backfill have no difficulty.
 - **Miner attribution** reads a `pow_` pre-runtime digest containing the miner's 32-byte account ID. Blocks without one
   show "Not recorded in block" and are excluded from the leaderboard.
-- **Subsidy** values follow the emission schedule in `runtime/src/lib.rs` (`block_reward`); keep
-  `src/lib/emission.ts` and `indexer/src/indexer.ts` in sync with it.
+- **All values are read from the chain.** Block rewards come from the runtime's `blockReward.BlockRewardMinted`
+  event, transfers from `balances.Transfer` events, issuance from `balances.totalIssuance`. Nothing is computed from
+  formulas or estimated; if the chain does not emit a reward event, the explorer shows "None minted".
 
 ## Tech Stack
 

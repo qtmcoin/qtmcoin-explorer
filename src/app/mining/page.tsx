@@ -1,32 +1,13 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { getBlockRange, getChainInfo, getMiningWork } from "@/lib/api";
+import { getBlockRange, getChainInfo, getLatestReward, getMiningWork } from "@/lib/api";
 import { TARGET_BLOCK_TIME_SECS } from "@/lib/config";
-import {
-  HALVING_INTERVAL,
-  blockReward,
-  blocksUntilNextHalving,
-  cumulativeEmission,
-  emissionCurve,
-  halvingEpoch,
-} from "@/lib/emission";
-import {
-  balanceToNumber,
-  formatBalance,
-  formatDuration,
-  formatHashrate,
-  formatNumber,
-  formatSI,
-  tokenSymbol,
-} from "@/lib/format";
+import { formatBalance, formatDuration, formatNumber, formatSI } from "@/lib/format";
 import { indexer, type MiningStats, type Range } from "@/lib/indexer";
 import { useNetwork } from "@/components/Providers";
 import { BarChart, DataTable, LineChart, type Bar } from "@/components/charts";
 import { Card, ErrorState, IndexerRequired, PageTitle, RangeTabs, StatCard, usePolling } from "@/components/ui";
-
-const SECS_PER_YEAR = 365.25 * 86400;
-const BLOCKS_PER_YEAR = SECS_PER_YEAR / TARGET_BLOCK_TIME_SECS;
 
 export default function MiningPage() {
   const { network } = useNetwork();
@@ -36,8 +17,8 @@ export default function MiningPage() {
 
   const live = usePolling(
     async () => {
-      const [info, work] = await Promise.all([getChainInfo(rpc), getMiningWork(rpc)]);
-      return { info, work };
+      const [info, work, latest] = await Promise.all([getChainInfo(rpc), getMiningWork(rpc), getLatestReward(rpc)]);
+      return { info, work, latest };
     },
     10_000,
     [rpc]
@@ -92,7 +73,6 @@ export default function MiningPage() {
   const rpcAvg =
     rb.length > 1 ? (rb[0].timestamp! - rb[rb.length - 1].timestamp!) / 1000 / (rb[0].number - rb[rb.length - 1].number) : null;
   const avgBlockTime = summary?.avgBlockTime100 ?? rpcAvg;
-  const hashrate = summary?.hashrate ?? (difficulty !== null && avgBlockTime ? difficulty / avgBlockTime : null);
   const series = stats.data?.series ?? [];
   const histTotal = histogram.reduce((s, b) => s + b.value, 0);
   const fmtTime = (ms: number) => {
@@ -105,13 +85,19 @@ export default function MiningPage() {
 
   return (
     <div className="space-y-6">
-      <PageTitle sub="Proof-of-work network health, difficulty and emission">Mining</PageTitle>
+      <PageTitle sub="Proof-of-work data read from the chain: difficulty, block times, rewards and issuance">Mining</PageTitle>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <StatCard
-          label="Est. Hashrate"
-          value={hashrate !== null ? formatHashrate(hashrate) : "—"}
-          sub={avgBlockTime !== null ? "last 100 blocks" : "needs block-time data"}
+          label="Miner Reward"
+          value={!live.data ? "…" : live.data.latest.reward ? formatBalance(live.data.latest.reward.miner, 4) : "None"}
+          sub={
+            !live.data
+              ? undefined
+              : live.data.latest.reward
+                ? `+ ${formatBalance(live.data.latest.reward.dev, 4)} dev fund · block #${formatNumber(live.data.latest.block)}`
+                : "not minted in latest block"
+          }
         />
         <StatCard
           label="Difficulty"
@@ -133,23 +119,6 @@ export default function MiningPage() {
           </div>
           {stats.error && <p className="text-[var(--danger)] text-sm">Indexer error: {stats.error}</p>}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <Card title="Estimated Hashrate">
-              <LineChart
-                ariaLabel="Estimated network hashrate over time"
-                points={series.filter((p) => p.timestamp !== null).map((p) => ({ x: p.timestamp!, y: p.hashrate }))}
-                formatX={fmtTime}
-                tooltipX={fmtTimeLong}
-                formatY={formatHashrate}
-              />
-              <DataTable
-                columns={["Blocks", "Time", "Hashrate"]}
-                rows={series.map((p) => [
-                  `#${p.fromBlock}–#${p.toBlock}`,
-                  p.timestamp ? fmtTimeLong(p.timestamp) : "—",
-                  p.hashrate !== null ? formatHashrate(p.hashrate) : "—",
-                ])}
-              />
-            </Card>
             <Card title="Difficulty">
               <LineChart
                 ariaLabel="Mining difficulty over time"
@@ -201,57 +170,33 @@ export default function MiningPage() {
               <p className="text-muted text-center py-16">Loading recent blocks…</p>
             )}
           </Card>
-          <Card title="Hashrate & Difficulty History">
-            <IndexerRequired feature="Historical hashrate and difficulty charts" />
+          <Card title="Difficulty History">
+            <IndexerRequired feature="Historical difficulty chart" />
           </Card>
         </div>
       )}
 
-      <EmissionSection bestBlock={info?.bestBlock ?? null} totalIssuance={info?.totalIssuance ?? null} />
+      <section className="space-y-4">
+        <h2 className="text-lg font-semibold pt-2">Supply</h2>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <StatCard
+            label="Total Issuance"
+            value={info ? formatBalance(info.totalIssuance, 2) : "…"}
+            sub="balances.totalIssuance"
+          />
+          <StatCard
+            label="Latest Block Reward"
+            value={
+              !live.data
+                ? "…"
+                : live.data.latest.reward
+                  ? formatBalance(BigInt(live.data.latest.reward.miner) + BigInt(live.data.latest.reward.dev), 4)
+                  : "None"
+            }
+            sub={live.data ? `blockReward event · #${formatNumber(live.data.latest.block)}` : undefined}
+          />
+        </div>
+      </section>
     </div>
-  );
-}
-
-function EmissionSection({ bestBlock, totalIssuance }: { bestBlock: number | null; totalIssuance: string | null }) {
-  const horizon = Math.round(BLOCKS_PER_YEAR * 40);
-  const curve = useMemo(() => emissionCurve(horizon, 160), [horizon]);
-  if (bestBlock === null) return null;
-
-  const next = bestBlock + 1;
-  const untilHalving = blocksUntilNextHalving(next);
-  const nextReward = blockReward(next + untilHalving);
-  const scheduled = cumulativeEmission(bestBlock);
-
-  return (
-    <section id="emission" className="space-y-4 scroll-mt-6">
-      <h2 className="text-lg font-semibold pt-2">Emission</h2>
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <StatCard label="Current Subsidy" value={formatBalance(blockReward(next), 4)} sub={`epoch ${halvingEpoch(next)} · per block`} />
-        <StatCard
-          label="Next Halving"
-          value={`${formatNumber(untilHalving)} blocks`}
-          sub={`≈ ${formatDuration(untilHalving * TARGET_BLOCK_TIME_SECS)} · then ${formatBalance(nextReward, 4)}`}
-        />
-        <StatCard label="Total Issuance" value={totalIssuance ? formatBalance(totalIssuance, 2) : "—"} sub="on-chain balances" />
-        <StatCard label="Scheduled Emission" value={formatBalance(scheduled, 2)} sub={`blocks 1–${formatNumber(bestBlock)}`} />
-      </div>
-      <Card title={`Projected Supply (${tokenSymbol()})`} action={<span className="text-muted text-xs">halving every {formatNumber(HALVING_INTERVAL)} blocks, then tail emission</span>}>
-        <LineChart
-          ariaLabel="Projected cumulative supply over 40 years"
-          height={260}
-          points={curve.map((p) => ({ x: p.block / BLOCKS_PER_YEAR, y: balanceToNumber(p.supply) }))}
-          formatX={(y) => `Year ${Math.round(y)}`}
-          tooltipX={(y) => `Year ${y.toFixed(1)} (block ${formatNumber(Math.round(y * BLOCKS_PER_YEAR))})`}
-          formatY={(v) => formatSI(v)}
-          marker={{ x: bestBlock / BLOCKS_PER_YEAR, label: "Now" }}
-        />
-        <DataTable
-          columns={["Year", "Block", `Supply (${tokenSymbol()})`]}
-          rows={curve
-            .filter((_, i) => i % 4 === 0)
-            .map((p) => [(p.block / BLOCKS_PER_YEAR).toFixed(1), formatNumber(p.block), formatBalance(p.supply, 0, false)])}
-        />
-      </Card>
-    </section>
   );
 }

@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { getBlock } from "@/lib/api";
-import { blockReward } from "@/lib/emission";
 import { formatBalance, formatNumber, relativeTime, shortHash } from "@/lib/format";
 import { useNetwork } from "@/components/Providers";
 import { Badge, Card, CopyButton, ErrorState, Field, HashLink, Loading, PageTitle, usePolling } from "@/components/ui";
@@ -24,7 +23,7 @@ function BlockPageContent() {
     );
   }
 
-  const { block, extrinsics, canonical } = data;
+  const { block, extrinsics, canonical, reward } = data;
 
   return (
     <div className="space-y-6">
@@ -76,7 +75,21 @@ function BlockPageContent() {
               <span className="text-muted">Not recorded in block</span>
             )}
           </Field>
-          <Field label="Scheduled Subsidy">{formatBalance(blockReward(block.number), 4)}</Field>
+          <Field label="Block Reward">
+            {reward ? (
+              <>
+                <span className="font-semibold">{formatBalance(BigInt(reward.miner) + BigInt(reward.dev), 4)}</span>
+                <span className="text-muted">
+                  {" "}
+                  — {formatBalance(reward.miner, 4)} to miner · {formatBalance(reward.dev, 4)} to dev fund
+                </span>
+              </>
+            ) : (
+              <span className="text-muted">
+                {block.number === 0 ? "None (genesis)" : "None minted in this block"}
+              </span>
+            )}
+          </Field>
           <Field label="PoW Nonce">
             {block.seal ? (
               <span className="mono">

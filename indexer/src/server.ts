@@ -125,10 +125,8 @@ export function createServer(indexer: Indexer) {
 
   /**
    * Mining statistics over a time range:
-   *  - series: bucketed avg block time, difficulty, estimated hashrate
+   *  - series: bucketed avg block time and difficulty
    *  - histogram: distribution of block intervals (10s bins, last bin = 120s+)
-   * Estimated hashrate = difficulty / avg block time (expected hashes per block
-   * equals difficulty, since the target is MAX / difficulty).
    */
   get("/api/mining", async (_, q) => {
     const { range, sinceMs } = rangeParam(q);
@@ -165,7 +163,6 @@ export function createServer(indexer: Indexer) {
         timestamp: r.t1,
         avgBlockTime,
         difficulty,
-        hashrate: difficulty !== null && avgBlockTime ? difficulty / avgBlockTime : null,
       });
       prevEnd = { block: r.to_block, t: r.t1 };
     }
@@ -200,7 +197,6 @@ export function createServer(indexer: Indexer) {
       summary: {
         avgBlockTime100: avgRecent,
         difficulty: lastDiff,
-        hashrate: lastDiff !== null && avgRecent ? Number(lastDiff) / avgRecent : null,
       },
     };
   });

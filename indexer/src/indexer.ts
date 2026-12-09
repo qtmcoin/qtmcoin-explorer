@@ -13,19 +13,6 @@ const SPHINCS_SIG_LEN = 7856;
 const REORG_CHECK_DEPTH = Number(process.env.REORG_CHECK_DEPTH ?? 32);
 const FETCH_CONCURRENCY = Number(process.env.FETCH_CONCURRENCY ?? 8);
 
-// ----- Emission schedule (mirror of block_reward() in qtmcoin/runtime/src/lib.rs) -----
-const UNIT = 10n ** 12n;
-const INITIAL_BLOCK_REWARD = 5n * UNIT;
-const HALVING_INTERVAL = 4_200_000;
-const TAIL_EMISSION = (3n * UNIT) / 10n;
-
-export function blockReward(n: number): bigint {
-  if (n === 0) return 0n;
-  const epoch = Math.floor(n / HALVING_INTERVAL);
-  const halved = epoch >= 32 ? 0n : INITIAL_BLOCK_REWARD >> BigInt(epoch);
-  return halved > TAIL_EMISSION ? halved : TAIL_EMISSION;
-}
-
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), "[indexer]", ...a);
 
 class ReorgDetected extends Error {}
@@ -211,6 +198,10 @@ export class Indexer {
       );
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const records = events as any as any[];
+      // Actual miner reward from the runtime's blockReward.BlockRewardMinted event
+      // (block_number, author, miner_reward, dev_reward); 0 if none was minted.
+      const rewardEvent = records.find((r) => r.event.section === "blockReward" && r.event.method === "BlockRewardMinted");
+      const minerReward = rewardEvent ? rewardEvent.event.data[2].toString() : "0";
 
       await client.query(
         `INSERT INTO blocks (number, hash, parent_hash, state_root, extrinsics_root, timestamp,
@@ -229,7 +220,7 @@ export class Indexer {
           work,
           author,
           diff.rows[0]?.difficulty ?? null,
-          blockReward(n).toString(),
+          minerReward,
           specVersion,
         ]
       );

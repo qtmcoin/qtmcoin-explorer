@@ -60,7 +60,6 @@ export interface MiningPoint {
   timestamp: number | null;
   avgBlockTime: number | null;
   difficulty: number | null;
-  hashrate: number | null;
 }
 
 export interface MiningStats {
@@ -68,7 +67,7 @@ export interface MiningStats {
   blocks: number;
   series: MiningPoint[];
   histogram: { fromSecs: number; toSecs: number | null; count: number }[];
-  summary: { avgBlockTime100: number | null; difficulty: string | null; hashrate: number | null } | null;
+  summary: { avgBlockTime100: number | null; difficulty: string | null } | null;
 }
 
 export interface MinerRow {

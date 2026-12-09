@@ -67,6 +67,14 @@ export interface BlockSummary {
   extrinsicCount: number;
   seal: PowSeal | null;
   author: string | null;
+  /** Read from the block's events (only when fetched with events). */
+  activity?: BlockActivity;
+}
+
+export interface BlockActivity {
+  reward: BlockRewardInfo | null;
+  transferCount: number;
+  transferTotal: string; // raw sum of balances.Transfer amounts
 }
 
 export interface SignatureInfo {
@@ -177,20 +185,36 @@ function summarize(api: ApiPromise, signed: SignedBlock, hash: string): BlockSum
 
 // ----- Queries -----
 
-async function blockAt(api: ApiPromise, n: number): Promise<BlockSummary> {
+async function blockAt(api: ApiPromise, n: number, withEvents = false): Promise<BlockSummary> {
   const hash = await api.rpc.chain.getBlockHash(n);
-  const signed = await api.rpc.chain.getBlock(hash);
-  return summarize(api, signed, hash.toHex());
+  const [signed, events] = await Promise.all([
+    api.rpc.chain.getBlock(hash),
+    withEvents ? api.at(hash).then((a) => a.query.system.events()) : Promise.resolve(null),
+  ]);
+  const summary = summarize(api, signed, hash.toHex());
+  if (events) {
+    let count = 0;
+    let total = 0n;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (events as any).forEach((r: any) => {
+      if (r.event.section === "balances" && r.event.method === "Transfer") {
+        count++;
+        total += BigInt(r.event.data[2].toString());
+      }
+    });
+    summary.activity = { reward: rewardFromEvents(events), transferCount: count, transferTotal: total.toString() };
+  }
+  return summary;
 }
 
 /** Blocks [from, to] inclusive, newest first, fetched in parallel chunks. */
-export async function getBlockRange(rpcUrl: string, from: number, to: number): Promise<BlockSummary[]> {
+export async function getBlockRange(rpcUrl: string, from: number, to: number, withEvents = false): Promise<BlockSummary[]> {
   const api = await getApi(rpcUrl);
   const nums: number[] = [];
   for (let i = to; i >= Math.max(0, from); i--) nums.push(i);
   const out: BlockSummary[] = [];
   for (let i = 0; i < nums.length; i += 25) {
-    out.push(...(await Promise.all(nums.slice(i, i + 25).map((n) => blockAt(api, n)))));
+    out.push(...(await Promise.all(nums.slice(i, i + 25).map((n) => blockAt(api, n, withEvents)))));
   }
   return out;
 }
@@ -198,7 +222,7 @@ export async function getBlockRange(rpcUrl: string, from: number, to: number): P
 export async function getLatestBlocks(rpcUrl: string, count: number): Promise<BlockSummary[]> {
   const api = await getApi(rpcUrl);
   const head = (await api.rpc.chain.getHeader()).number.toNumber();
-  return getBlockRange(rpcUrl, head - count + 1, head);
+  return getBlockRange(rpcUrl, head - count + 1, head, true);
 }
 
 export interface RecentTransfer {
@@ -249,10 +273,36 @@ export async function getRecentTransfers(rpcUrl: string, depth: number, limit = 
   return out.slice(0, limit);
 }
 
+export interface BlockRewardInfo {
+  author: string;
+  miner: string; // raw amount paid to the miner
+  dev: string; // raw amount paid to the dev fund
+}
+
+/** Parse the runtime's blockReward.BlockRewardMinted event, if this block minted one. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function rewardFromEvents(events: any): BlockRewardInfo | null {
+  for (const r of events) {
+    if (r.event.section === "blockReward" && r.event.method === "BlockRewardMinted") {
+      const [, author, miner, dev] = r.event.data; // (block_number, author, miner_reward, dev_reward)
+      return { author: author.toString(), miner: miner.toString(), dev: dev.toString() };
+    }
+  }
+  return null;
+}
+
+/** Actual reward minted in the best block (null if the chain mints none). */
+export async function getLatestReward(rpcUrl: string): Promise<{ block: number; reward: BlockRewardInfo | null }> {
+  const api = await getApi(rpcUrl);
+  const header = await api.rpc.chain.getHeader();
+  const events = await (await api.at(header.hash)).query.system.events();
+  return { block: header.number.toNumber(), reward: rewardFromEvents(events) };
+}
+
 export async function getBlock(
   rpcUrl: string,
   hashOrNumber: string
-): Promise<{ block: BlockSummary; extrinsics: ExtrinsicInfo[]; canonical: boolean } | null> {
+): Promise<{ block: BlockSummary; extrinsics: ExtrinsicInfo[]; canonical: boolean; reward: BlockRewardInfo | null } | null> {
   const api = await getApi(rpcUrl);
 
   let hash: string;
@@ -322,7 +372,7 @@ export async function getBlock(
 
     // Best-effort canonical check: the block at this height on the best chain.
     const canonical = await api.rpc.chain.getBlockHash(block.number);
-    return { block, extrinsics, canonical: canonical.toHex() === hash };
+    return { block, extrinsics, canonical: canonical.toHex() === hash, reward: rewardFromEvents(events) };
   } catch {
     return null;
   }

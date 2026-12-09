@@ -43,7 +43,7 @@ export default function MinersPage() {
                       <th>Miner</th>
                       <th className="num">Blocks</th>
                       <th className="num">Share</th>
-                      <th className="num">Subsidy</th>
+                      <th className="num">Rewards</th>
                       <th>Last Block</th>
                     </tr>
                   </thead>
