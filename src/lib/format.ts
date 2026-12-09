@@ -74,7 +74,6 @@ export function formatSI(v: number, digits = 2): string {
   return num + prefix;
 }
 
-
 export function formatNumber(n: number): string {
   return n.toLocaleString("en-US");
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { getBlockRange, getChainInfo, getLatestReward, getMiningWork } from "@/lib/api";
+import { getBlockRange, getChainInfo, getLatestBlocks, getMiningWork } from "@/lib/api";
 import { TARGET_BLOCK_TIME_SECS } from "@/lib/config";
 import { formatBalance, formatDuration, formatNumber, formatSI } from "@/lib/format";
 import { indexer, type MiningStats, type Range } from "@/lib/indexer";
@@ -17,7 +17,8 @@ export default function MiningPage() {
 
   const live = usePolling(
     async () => {
-      const [info, work, latest] = await Promise.all([getChainInfo(rpc), getMiningWork(rpc), getLatestReward(rpc)]);
+      const [info, work, [top]] = await Promise.all([getChainInfo(rpc), getMiningWork(rpc), getLatestBlocks(rpc, 1)]);
+      const latest = { block: top?.number ?? info.bestBlock, reward: top?.activity?.reward ?? null };
       return { info, work, latest };
     },
     10_000,
@@ -193,7 +194,13 @@ export default function MiningPage() {
                   ? formatBalance(BigInt(live.data.latest.reward.miner) + BigInt(live.data.latest.reward.dev), 4)
                   : "None"
             }
-            sub={live.data ? `blockReward event · #${formatNumber(live.data.latest.block)}` : undefined}
+            sub={
+              !live.data
+                ? undefined
+                : live.data.latest.reward
+                  ? `blockReward event · #${formatNumber(live.data.latest.block)}`
+                  : `not minted in block #${formatNumber(live.data.latest.block)}`
+            }
           />
         </div>
       </section>

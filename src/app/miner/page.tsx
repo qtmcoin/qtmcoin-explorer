@@ -59,7 +59,7 @@ function MinerPageContent() {
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <StatCard label="Blocks Found" value={formatNumber(data.blocks)} />
-        <StatCard label="Total Rewards" value={data.rewards ? formatBalance(data.rewards, 2) : "—"} sub="from blockReward events" />
+        <StatCard label="Miner Rewards" value={data.rewards ? formatBalance(data.rewards, 2) : "—"} sub="miner share, from blockReward events" />
         <StatCard
           label="First Block"
           value={data.first_block !== null ? <Link href={routes.block(data.first_block)}>#{formatNumber(data.first_block)}</Link> : "—"}
@@ -79,7 +79,7 @@ function MinerPageContent() {
             tooltip={(b) => `${b.label}: ${formatNumber(b.value)} blocks`}
           />
           <DataTable
-            columns={["Day", "Blocks", "Rewards"]}
+            columns={["Day", "Blocks", "Miner Rewards"]}
             rows={days.map((d) => [d.label, d.value, formatBalance(d.rewards, 4)])}
           />
         </Card>
@@ -98,7 +98,7 @@ function MinerPageContent() {
                     <th>Hash</th>
                     <th className="num">Extrinsics</th>
                     <th className="num">Difficulty</th>
-                    <th className="num">Reward</th>
+                    <th className="num">Miner Reward</th>
                     <th>Time</th>
                   </tr>
                 </thead>

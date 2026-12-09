@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { getChainInfo, getLatestBlocks, getLatestReward, getMiningWork, getRecentTransfers } from "@/lib/api";
+import { getChainInfo, getLatestBlocks, getMiningWork, getRecentTransfers } from "@/lib/api";
 import { formatBalance, formatDuration, formatNumber, formatSI, relativeTime, shortHash } from "@/lib/format";
 import { useNetwork } from "@/components/Providers";
 import { Card, ErrorState, HashLink, StatCard, usePolling } from "@/components/ui";
@@ -16,12 +16,10 @@ export default function Home() {
 
   const { data, error } = usePolling(
     async () => {
-      const [info, blocks, work, latest] = await Promise.all([
-        getChainInfo(rpc),
-        getLatestBlocks(rpc, 20),
-        getMiningWork(rpc),
-        getLatestReward(rpc),
-      ]);
+      const [info, blocks, work] = await Promise.all([getChainInfo(rpc), getLatestBlocks(rpc, 20), getMiningWork(rpc)]);
+      // The reward card reads the same block as the table's first row, so they always agree.
+      const top = blocks[0];
+      const latest = { block: top?.number ?? info.bestBlock, reward: top?.activity?.reward ?? null, known: !!top?.activity };
       return { info, blocks, work, latest };
     },
     6000,
@@ -74,13 +72,13 @@ export default function Home() {
         <StatCard
           label="Miner Reward"
           value={
-            !data ? "…" : data.latest.reward ? formatBalance(data.latest.reward.miner, 4) : "None"
+            !data ? "…" : data.latest.reward ? formatBalance(data.latest.reward.miner, 4) : data.latest.known ? "None" : "—"
           }
           sub={
             !data ? undefined : data.latest.reward ? (
               `+ ${formatBalance(data.latest.reward.dev, 4)} dev fund · block #${formatNumber(data.latest.block)}`
             ) : (
-              "not minted in latest block"
+              data.latest.known ? "not minted in latest block" : "events unavailable"
             )
           }
         />

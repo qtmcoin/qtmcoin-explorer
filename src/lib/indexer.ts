@@ -88,7 +88,8 @@ export interface MinerDetail {
     hash: string;
     timestamp: number | null;
     extrinsic_count: number;
-    reward: string;
+    reward: string; // miner share
+    dev_reward: string;
     difficulty: string | null;
   }[];
   daily: { day: number; blocks: number; rewards: string }[];

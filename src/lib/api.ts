@@ -186,23 +186,19 @@ function summarize(api: ApiPromise, signed: SignedBlock, hash: string): BlockSum
 // ----- Queries -----
 
 async function blockAt(api: ApiPromise, n: number, withEvents = false): Promise<BlockSummary> {
-  const hash = await api.rpc.chain.getBlockHash(n);
-  const [signed, events] = await Promise.all([
-    api.rpc.chain.getBlock(hash),
-    withEvents ? api.at(hash).then((a) => a.query.system.events()) : Promise.resolve(null),
-  ]);
-  const summary = summarize(api, signed, hash.toHex());
-  if (events) {
-    let count = 0;
-    let total = 0n;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (events as any).forEach((r: any) => {
-      if (r.event.section === "balances" && r.event.method === "Transfer") {
-        count++;
-        total += BigInt(r.event.data[2].toString());
-      }
-    });
-    summary.activity = { reward: rewardFromEvents(events), transferCount: count, transferTotal: total.toString() };
+  const hash = (await api.rpc.chain.getBlockHash(n)).toHex();
+  const signed = await api.rpc.chain.getBlock(hash);
+  const summary = summarize(api, signed, hash);
+  if (withEvents) {
+    // A failed event read must not break the whole list: leave `activity` unset for this block.
+    const ev = await blockEvents(api, hash).catch(() => null);
+    if (ev) {
+      summary.activity = {
+        reward: ev.reward,
+        transferCount: ev.transfers.length,
+        transferTotal: ev.transfers.reduce((sum, t) => sum + BigInt(t.amount), 0n).toString(),
+      };
+    }
   }
   return summary;
 }
@@ -247,25 +243,10 @@ export async function getRecentTransfers(rpcUrl: string, depth: number, limit = 
   for (let i = 0; i < nums.length && out.length < limit; i += 25) {
     const chunk = await Promise.all(
       nums.slice(i, i + 25).map(async (n) => {
-        const hash = await api.rpc.chain.getBlockHash(n);
-        const apiAt = await api.at(hash);
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const [events, now] = (await Promise.all([apiAt.query.system.events(), apiAt.query.timestamp.now()])) as any[];
-        const found: RecentTransfer[] = [];
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        events.forEach((r: any) => {
-          if (r.event.section !== "balances" || r.event.method !== "Transfer") return;
-          const [from, to, amount] = r.event.data;
-          found.push({
-            block: n,
-            extrinsicIndex: r.phase.isApplyExtrinsic ? r.phase.asApplyExtrinsic.toNumber() : null,
-            from: from.toString(),
-            to: to.toString(),
-            amount: amount.toString(),
-            timestamp: Number(now.toString()) || null,
-          });
-        });
-        return found;
+        const hash = (await api.rpc.chain.getBlockHash(n)).toHex();
+        const ev = await blockEvents(api, hash).catch(() => null);
+        if (!ev) return [];
+        return ev.transfers.map((t) => ({ block: n, timestamp: ev.timestamp, ...t }));
       })
     );
     for (const f of chunk) out.push(...f);
@@ -279,24 +260,82 @@ export interface BlockRewardInfo {
   dev: string; // raw amount paid to the dev fund
 }
 
-/** Parse the runtime's blockReward.BlockRewardMinted event, if this block minted one. */
+// ----- On-chain events (shared, cached) -----
+
+/**
+ * Read an event field by name (as declared in runtime metadata), falling back
+ * to position only when the event has exactly the expected number of fields.
+ * Returns null rather than guessing if the shape is unexpected.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function eventField(data: any, name: string, index: number, arity: number): any | null {
+  const named = data?.[name];
+  if (named !== undefined && named !== null && typeof named !== "function") return named;
+  return data?.length === arity ? data[index] : null;
+}
+
+/** Parse the runtime's blockReward.BlockRewardMinted { block_number, author, miner_reward, dev_reward } event. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function rewardFromEvents(events: any): BlockRewardInfo | null {
   for (const r of events) {
-    if (r.event.section === "blockReward" && r.event.method === "BlockRewardMinted") {
-      const [, author, miner, dev] = r.event.data; // (block_number, author, miner_reward, dev_reward)
-      return { author: author.toString(), miner: miner.toString(), dev: dev.toString() };
-    }
+    if (r.event.section !== "blockReward" || r.event.method !== "BlockRewardMinted") continue;
+    const author = eventField(r.event.data, "author", 1, 4);
+    const miner = eventField(r.event.data, "minerReward", 2, 4);
+    const dev = eventField(r.event.data, "devReward", 3, 4);
+    if (author === null || miner === null || dev === null) return null;
+    return { author: author.toString(), miner: miner.toString(), dev: dev.toString() };
   }
   return null;
 }
 
-/** Actual reward minted in the best block (null if the chain mints none). */
-export async function getLatestReward(rpcUrl: string): Promise<{ block: number; reward: BlockRewardInfo | null }> {
-  const api = await getApi(rpcUrl);
-  const header = await api.rpc.chain.getHeader();
-  const events = await (await api.at(header.hash)).query.system.events();
-  return { block: header.number.toNumber(), reward: rewardFromEvents(events) };
+/** balances.Transfer { from, to, amount } events. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function transfersFromEvents(events: any): { extrinsicIndex: number | null; from: string; to: string; amount: string }[] {
+  const out: { extrinsicIndex: number | null; from: string; to: string; amount: string }[] = [];
+  for (const r of events) {
+    if (r.event.section !== "balances" || r.event.method !== "Transfer") continue;
+    const from = eventField(r.event.data, "from", 0, 3);
+    const to = eventField(r.event.data, "to", 1, 3);
+    const amount = eventField(r.event.data, "amount", 2, 3);
+    if (from === null || to === null || amount === null) continue;
+    out.push({
+      extrinsicIndex: r.phase.isApplyExtrinsic ? r.phase.asApplyExtrinsic.toNumber() : null,
+      from: from.toString(),
+      to: to.toString(),
+      amount: amount.toString(),
+    });
+  }
+  return out;
+}
+
+interface BlockEvents {
+  reward: BlockRewardInfo | null;
+  transfers: { extrinsicIndex: number | null; from: string; to: string; amount: string }[];
+  timestamp: number | null;
+}
+
+/**
+ * Events of a block never change once its hash is known, so they are cached
+ * by hash. This lets the blocks table, the transfers list and the reward card
+ * share one read per block instead of re-fetching on every poll.
+ */
+const EVENT_CACHE_MAX = 2000;
+const eventCache = new Map<string, Promise<BlockEvents>>();
+
+function blockEvents(api: ApiPromise, hash: string): Promise<BlockEvents> {
+  const key = `${api.genesisHash.toHex()}:${hash}`;
+  const hit = eventCache.get(key);
+  if (hit) return hit;
+  const p = (async () => {
+    const apiAt = await api.at(hash);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const [events, now] = (await Promise.all([apiAt.query.system.events(), apiAt.query.timestamp.now()])) as any[];
+    return { reward: rewardFromEvents(events), transfers: transfersFromEvents(events), timestamp: Number(now.toString()) || null };
+  })();
+  eventCache.set(key, p);
+  p.catch(() => eventCache.delete(key)); // don't cache failures
+  if (eventCache.size > EVENT_CACHE_MAX) eventCache.delete(eventCache.keys().next().value as string);
+  return p;
 }
 
 export async function getBlock(
@@ -338,7 +377,8 @@ export async function getBlock(
           fee = event.data[1].toString(); // (who, actual_fee, tip)
         }
         if (event.section === "balances" && event.method === "Transfer") {
-          transfers.push({ from: event.data[0].toString(), to: event.data[1].toString(), amount: event.data[2].toString() });
+          const [t] = transfersFromEvents([record]);
+          if (t) transfers.push({ from: t.from, to: t.to, amount: t.amount });
         }
         if (api.events.system.ExtrinsicFailed.is(event)) {
           success = false;

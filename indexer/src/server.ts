@@ -232,7 +232,7 @@ export function createServer(indexer: Indexer) {
         [addr]
       ),
       pool.query(
-        `SELECT number, hash, timestamp, extrinsic_count, reward::text, difficulty::text
+        `SELECT number, hash, timestamp, extrinsic_count, reward::text, dev_reward::text, difficulty::text
            FROM blocks WHERE author = $1 ORDER BY number DESC LIMIT $2 OFFSET $3`,
         [addr, limit, offset]
       ),

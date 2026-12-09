@@ -17,6 +17,28 @@ const log = (...a: unknown[]) => console.log(new Date().toISOString(), "[indexer
 
 class ReorgDetected extends Error {}
 
+/**
+ * Read an event field by its metadata name, falling back to position only when
+ * the event has exactly the expected arity; null if the shape is unexpected.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function eventField(data: any, name: string, index: number, arity: number): any | null {
+  const named = data?.[name];
+  if (named !== undefined && named !== null && typeof named !== "function") return named;
+  return data?.length === arity ? data[index] : null;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function rewardFromRecords(records: any[]): { author: string; miner: string; dev: string } | null {
+  const r = records.find((x) => x.event.section === "blockReward" && x.event.method === "BlockRewardMinted");
+  if (!r) return null;
+  const author = eventField(r.event.data, "author", 1, 4);
+  const miner = eventField(r.event.data, "minerReward", 2, 4);
+  const dev = eventField(r.event.data, "devReward", 3, 4);
+  if (author === null || miner === null || dev === null) return null;
+  return { author: author.toString(), miner: miner.toString(), dev: dev.toString() };
+}
+
 export class Indexer {
   api!: ApiPromise;
   provider!: WsProvider;
@@ -185,7 +207,7 @@ export class Indexer {
         }
       }
 
-      const { nonce, work, author } = this.decodeDigest(signed);
+      const { nonce, work, author: digestAuthor } = this.decodeDigest(signed);
       let timestamp: number | null = null;
       for (const ext of signed.block.extrinsics) {
         if (ext.method.section === "timestamp" && ext.method.method === "set") {
@@ -198,15 +220,16 @@ export class Indexer {
       );
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const records = events as any as any[];
-      // Actual miner reward from the runtime's blockReward.BlockRewardMinted event
-      // (block_number, author, miner_reward, dev_reward); 0 if none was minted.
-      const rewardEvent = records.find((r) => r.event.section === "blockReward" && r.event.method === "BlockRewardMinted");
-      const minerReward = rewardEvent ? rewardEvent.event.data[2].toString() : "0";
+      // Actual reward from the runtime's blockReward.BlockRewardMinted
+      // { block_number, author, miner_reward, dev_reward } event; null if none was minted.
+      const reward = rewardFromRecords(records);
+      // Credit the block to the account the runtime actually paid; fall back to the digest.
+      const author = reward?.author ?? digestAuthor;
 
       await client.query(
         `INSERT INTO blocks (number, hash, parent_hash, state_root, extrinsics_root, timestamp,
-           extrinsic_count, event_count, nonce, work, author, difficulty, reward, spec_version)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+           extrinsic_count, event_count, nonce, work, author, difficulty, reward, dev_reward, spec_version)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
         [
           n,
           hash,
@@ -220,7 +243,8 @@ export class Indexer {
           work,
           author,
           diff.rows[0]?.difficulty ?? null,
-          minerReward,
+          reward?.miner ?? "0",
+          reward?.dev ?? "0",
           specVersion,
         ]
       );
@@ -248,7 +272,10 @@ export class Indexer {
         } else if (event.section === "transactionPayment" && event.method === "TransactionFeePaid") {
           st.fee = event.data[1].toString(); // (who, actual_fee, tip)
         } else if (event.section === "balances" && event.method === "Transfer") {
-          const [from, to, amount] = event.data;
+          const from = eventField(event.data, "from", 0, 3);
+          const to = eventField(event.data, "to", 1, 3);
+          const amount = eventField(event.data, "amount", 2, 3);
+          if (from === null || to === null || amount === null) continue;
           await client.query(
             "INSERT INTO transfers (block_number, event_idx, extrinsic_idx, from_addr, to_addr, amount) VALUES ($1,$2,$3,$4,$5,$6)",
             [n, i, extIdx, from.toString(), to.toString(), amount.toString()]

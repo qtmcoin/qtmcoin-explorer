@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS blocks (
   work             TEXT,
   author           TEXT,
   difficulty       NUMERIC(40, 0),
-  reward           NUMERIC(40, 0) NOT NULL,
+  reward           NUMERIC(40, 0) NOT NULL,   -- miner share, from blockReward.BlockRewardMinted
+  dev_reward       NUMERIC(40, 0) NOT NULL DEFAULT 0,
   spec_version     INTEGER NOT NULL,
   indexed_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -86,6 +87,28 @@ CREATE TABLE IF NOT EXISTS difficulty_samples (
 );
 `;
 
+/**
+ * Bump when stored values change meaning. v2: `reward` holds the on-chain
+ * miner reward from events (v1 stored a formula value) and `dev_reward` and
+ * reward-based author attribution were added. Older data cannot be corrected
+ * in place, so indexed blocks are dropped and re-indexed from the chain.
+ */
+const SCHEMA_VERSION = "2";
+
 export async function migrate() {
   await pool.query(SCHEMA);
+  await pool.query("ALTER TABLE blocks ADD COLUMN IF NOT EXISTS dev_reward NUMERIC(40, 0) NOT NULL DEFAULT 0");
+  await pool.query("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  const { rows } = await pool.query<{ value: string }>("SELECT value FROM meta WHERE key = 'schema_version'");
+  if (rows[0]?.value !== SCHEMA_VERSION) {
+    const { rows: c } = await pool.query<{ n: number }>("SELECT COUNT(*)::int AS n FROM blocks");
+    if (c[0].n > 0) {
+      console.log(`[db] schema ${rows[0]?.value ?? "1"} -> ${SCHEMA_VERSION}: re-indexing ${c[0].n} blocks from the chain`);
+      await pool.query("DELETE FROM blocks"); // cascades to extrinsics, events, transfers
+    }
+    await pool.query(
+      "INSERT INTO meta (key, value) VALUES ('schema_version', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+      [SCHEMA_VERSION]
+    );
+  }
 }
