@@ -9,6 +9,7 @@ import { indexer, IndexerError, type ExtrinsicRow } from "@/lib/indexer";
 import { useNetwork } from "@/components/Providers";
 import { Badge, Card, CopyButton, ErrorState, Field, IndexerRequired, Loading, PageTitle, usePolling } from "@/components/ui";
 import { routes } from "@/lib/routes";
+import { RawLayout } from "@/components/RawLayout";
 
 type Resolved =
   | { kind: "one"; block: BlockSummary; ext: ExtrinsicInfo }
@@ -192,6 +193,10 @@ function ExtrinsicPageContent() {
         <pre className="hash whitespace-pre-wrap text-xs bg-[var(--bg-primary)] rounded-md p-3 overflow-x-auto">
           {JSON.stringify(ext.args, null, 2)}
         </pre>
+      </Card>
+
+      <Card title="Raw data">
+        <RawLayout rawHex={ext.rawHex} layout={ext.layout} />
       </Card>
 
       <Card title={`Events (${ext.events.length})`}>

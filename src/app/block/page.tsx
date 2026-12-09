@@ -8,6 +8,7 @@ import { formatBalance, formatNumber, relativeTime, shortHash } from "@/lib/form
 import { useNetwork } from "@/components/Providers";
 import { Badge, Card, CopyButton, ErrorState, Field, HashLink, Loading, PageTitle, usePolling } from "@/components/ui";
 import { routes } from "@/lib/routes";
+import { downloadJson } from "@/lib/download";
 
 function BlockPageContent() {
   const id = useSearchParams().get("id")?.trim() ?? "";
@@ -23,7 +24,16 @@ function BlockPageContent() {
     );
   }
 
-  const { block, extrinsics, canonical, reward } = data;
+  const { block, extrinsics, events, canonical, reward } = data;
+
+  const exportJson = () =>
+    downloadJson(`qtmcoin-block-${block.number}.json`, {
+      block,
+      canonical,
+      reward,
+      extrinsics,
+      events,
+    });
 
   return (
     <div className="space-y-6">
@@ -45,6 +55,9 @@ function BlockPageContent() {
           <Link href={routes.block(block.number + 1)} className="btn">
             Next →
           </Link>
+          <button type="button" className="btn" onClick={exportJson} title="Download this block as JSON">
+            Download JSON
+          </button>
         </div>
       </div>
 
@@ -182,6 +195,45 @@ function BlockPageContent() {
                     <td>
                       <Badge ok={ext.success}>{ext.success ? "Success" : "Failed"}</Badge>
                     </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      <Card title={`Events (${events.length})`} action={<span className="text-muted text-xs">all events in this block</span>}>
+        {events.length === 0 ? (
+          <p className="text-muted text-sm">No events</p>
+        ) : (
+          <div className="overflow-x-auto -mx-2">
+            <table>
+              <thead>
+                <tr>
+                  <th className="num">#</th>
+                  <th>Phase</th>
+                  <th>Event</th>
+                  <th>Data</th>
+                </tr>
+              </thead>
+              <tbody>
+                {events.map((e) => (
+                  <tr key={e.index}>
+                    <td className="num">{e.index}</td>
+                    <td className="text-xs">
+                      {e.extrinsicIndex !== null ? (
+                        <Link href={routes.extrinsic(`${block.number}-${e.extrinsicIndex}`)}>
+                          extrinsic {block.number}-{e.extrinsicIndex}
+                        </Link>
+                      ) : (
+                        <span className="badge badge-info">{e.phase}</span>
+                      )}
+                    </td>
+                    <td>
+                      {e.section}.{e.method}
+                    </td>
+                    <td className="hash text-xs whitespace-normal">{JSON.stringify(e.data)}</td>
                   </tr>
                 ))}
               </tbody>

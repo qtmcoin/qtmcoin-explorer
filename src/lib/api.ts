@@ -8,6 +8,7 @@ import type { SignedBlock } from "@polkadot/types/interfaces";
 import { decodeAddress, encodeAddress } from "@polkadot/util-crypto";
 import { u8aToHex } from "@polkadot/util";
 import { setTokenInfo } from "./format";
+import { assembleLayout, describeVersionByte, type LayoutSegment, type RawPart } from "./layout";
 
 interface Conn {
   api: Promise<ApiPromise>;
@@ -117,6 +118,20 @@ export interface ExtrinsicInfo {
   success: boolean;
   error: string | null;
   events: { section: string; method: string; data: unknown }[];
+  /** SCALE-encoded extrinsic as stored in the block body. */
+  rawHex: string;
+  /** Exact byte-by-byte breakdown, or null if it could not be reconstructed exactly. */
+  layout: LayoutSegment[] | null;
+}
+
+export interface BlockEvent {
+  index: number;
+  /** "ApplyExtrinsic" (caused by an extrinsic), "Finalization" or "Initialization". */
+  phase: string;
+  extrinsicIndex: number | null;
+  section: string;
+  method: string;
+  data: unknown;
 }
 
 // ----- Digest decoding -----
@@ -173,6 +188,66 @@ function signatureInfo(ext: any): SignatureInfo | null {
     postQuantum: isSphincs,
     hex: u8aToHex(raw),
   };
+}
+
+/**
+ * Split an extrinsic into its encoded parts. Two attempts: a fine-grained split
+ * (era / nonce / tip), then a coarser one (whole signature payload) for runtimes
+ * with other transaction extensions. assembleLayout() rejects anything inexact.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function extrinsicLayout(ext: any): LayoutSegment[] | null {
+  try {
+    const raw: Uint8Array = ext.toU8a();
+    const lenBytes = raw[0] & 0b11; // compact mode of the length prefix
+    const prefixLen = lenBytes === 0 ? 1 : lenBytes === 1 ? 2 : lenBytes === 2 ? 4 : 1 + (raw[0] >> 2) + 4;
+    const head: RawPart[] = [
+      { label: "length prefix", bytes: raw.slice(0, prefixLen), note: `compact: ${raw.length - prefixLen} bytes follow` },
+      { label: "version", bytes: raw.slice(prefixLen, prefixLen + 1), note: describeVersionByte(raw[prefixLen]) },
+    ];
+
+    const method = ext.method;
+    const callIndex: Uint8Array = method.callIndex;
+    const argNames = Object.keys(method.argsDef ?? {});
+    const call: RawPart[] = [
+      { label: "pallet index", bytes: callIndex.slice(0, 1), note: method.section },
+      { label: "call index", bytes: callIndex.slice(1, 2), note: method.method },
+      ...method.args.map((a: { toU8a(): Uint8Array; toString(): string }, i: number) => ({
+        label: `arg: ${argNames[i] ?? i}`,
+        bytes: a.toU8a(),
+        note: a.toString().slice(0, 80),
+      })),
+    ];
+
+    if (!ext.isSigned) return assembleLayout(raw, [...head, ...call]);
+
+    const sig = ext.inner.signature;
+    const signer: Uint8Array = sig.signer.toU8a();
+    const multi = sig.multiSignature;
+    const multiBytes: Uint8Array = multi.toU8a();
+    const fine: RawPart[] = [
+      ...head,
+      { label: "signer type", bytes: signer.slice(0, 1), note: "MultiAddress variant" },
+      { label: "signer", bytes: signer.slice(1), note: ext.signer.toString() },
+      { label: "signature type", bytes: multiBytes.slice(0, 1), note: multi.type },
+      { label: "signature", bytes: multiBytes.slice(1), note: `${multiBytes.length - 1} bytes` },
+      { label: "era", bytes: sig.era.toU8a(), note: JSON.stringify(sig.era.toHuman()) },
+      { label: "nonce", bytes: sig.nonce.toU8a(), note: `compact ${sig.nonce.toString()}` },
+      { label: "tip", bytes: sig.tip.toU8a(), note: `compact ${sig.tip.toString()}` },
+      ...call,
+    ];
+    const exact = assembleLayout(raw, fine);
+    if (exact) return exact;
+
+    const coarse: RawPart[] = [
+      ...head,
+      { label: "signature payload", bytes: sig.toU8a(), note: "signer + signature + transaction extensions" },
+      ...call,
+    ];
+    return assembleLayout(raw, coarse);
+  } catch {
+    return null;
+  }
 }
 
 function timestampOf(block: SignedBlock["block"]): number | null {
@@ -271,6 +346,49 @@ export async function getRecentTransfers(rpcUrl: string, depth: number, limit = 
   return out.slice(0, limit);
 }
 
+export interface AccountActivity {
+  block: number;
+  timestamp: number | null;
+  kind: "transfer-in" | "transfer-out" | "mining-reward";
+  extrinsicIndex: number | null;
+  counterparty: string | null;
+  amount: string; // raw
+}
+
+/**
+ * An account's on-chain activity in the last `depth` blocks, read from events:
+ * transfers in/out and block rewards it was paid as miner. Newest first.
+ */
+export async function getRecentAccountActivity(rpcUrl: string, address: string, depth: number): Promise<AccountActivity[]> {
+  const api = await getApi(rpcUrl);
+  const head = (await api.rpc.chain.getHeader()).number.toNumber();
+  const nums: number[] = [];
+  for (let n = head; n >= Math.max(1, head - depth + 1); n--) nums.push(n);
+  const out: AccountActivity[] = [];
+  for (let i = 0; i < nums.length; i += 25) {
+    const chunk = await Promise.all(
+      nums.slice(i, i + 25).map(async (n) => {
+        const hash = (await api.rpc.chain.getBlockHash(n)).toHex();
+        const ev = await blockEvents(api, hash).catch(() => null);
+        if (!ev) return [];
+        const rows: AccountActivity[] = [];
+        if (ev.reward && ev.reward.author === address) {
+          rows.push({ block: n, timestamp: ev.timestamp, kind: "mining-reward", extrinsicIndex: null, counterparty: null, amount: ev.reward.miner });
+        }
+        for (const t of ev.transfers) {
+          if (t.to === address)
+            rows.push({ block: n, timestamp: ev.timestamp, kind: "transfer-in", extrinsicIndex: t.extrinsicIndex, counterparty: t.from, amount: t.amount });
+          if (t.from === address)
+            rows.push({ block: n, timestamp: ev.timestamp, kind: "transfer-out", extrinsicIndex: t.extrinsicIndex, counterparty: t.to, amount: t.amount });
+        }
+        return rows;
+      })
+    );
+    for (const rows of chunk) out.push(...rows);
+  }
+  return out;
+}
+
 export interface BlockRewardInfo {
   author: string;
   miner: string; // raw amount paid to the miner
@@ -358,7 +476,13 @@ function blockEvents(api: ApiPromise, hash: string): Promise<BlockEvents> {
 export async function getBlock(
   rpcUrl: string,
   hashOrNumber: string
-): Promise<{ block: BlockSummary; extrinsics: ExtrinsicInfo[]; canonical: boolean; reward: BlockRewardInfo | null } | null> {
+): Promise<{
+  block: BlockSummary;
+  extrinsics: ExtrinsicInfo[];
+  events: BlockEvent[];
+  canonical: boolean;
+  reward: BlockRewardInfo | null;
+} | null> {
   const api = await getApi(rpcUrl);
 
   let hash: string;
@@ -424,12 +548,32 @@ export async function getBlock(
         success,
         error,
         events: evs,
+        rawHex: ext.toHex(),
+        layout: extrinsicLayout(ext),
       };
     });
 
+    // Every event in the block, including ones no extrinsic caused
+    // (e.g. block rewards minted at Finalization).
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const blockEventList: BlockEvent[] = (events as any[]).map((record: any, index: number) => ({
+      index,
+      phase: record.phase.type,
+      extrinsicIndex: record.phase.isApplyExtrinsic ? record.phase.asApplyExtrinsic.toNumber() : null,
+      section: record.event.section,
+      method: record.event.method,
+      data: record.event.data.toHuman(),
+    }));
+
     // Best-effort canonical check: the block at this height on the best chain.
     const canonical = await api.rpc.chain.getBlockHash(block.number);
-    return { block, extrinsics, canonical: canonical.toHex() === hash, reward: rewardFromEvents(events) };
+    return {
+      block,
+      extrinsics,
+      events: blockEventList,
+      canonical: canonical.toHex() === hash,
+      reward: rewardFromEvents(events),
+    };
   } catch {
     return null;
   }

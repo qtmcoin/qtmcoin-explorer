@@ -19,7 +19,7 @@ class ReorgDetected extends Error {}
 
 const CONNECT_TIMEOUT_MS = 5000;
 
-function withTimeout<T>(p: Promise<T>, ms: number, msg: string): Promise<T> {
+export function withTimeout<T>(p: Promise<T>, ms: number, msg: string): Promise<T> {
   return new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error(msg)), ms);
     p.then(
@@ -40,14 +40,14 @@ function withTimeout<T>(p: Promise<T>, ms: number, msg: string): Promise<T> {
  * the event has exactly the expected arity; null if the shape is unexpected.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function eventField(data: any, name: string, index: number, arity: number): any | null {
+export function eventField(data: any, name: string, index: number, arity: number): any | null {
   const named = data?.[name];
   if (named !== undefined && named !== null && typeof named !== "function") return named;
   return data?.length === arity ? data[index] : null;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function rewardFromRecords(records: any[]): { author: string; miner: string; dev: string } | null {
+export function rewardFromRecords(records: any[]): { author: string; miner: string; dev: string } | null {
   const r = records.find((x) => x.event.section === "blockReward" && x.event.method === "BlockRewardMinted");
   if (!r) return null;
   const author = eventField(r.event.data, "author", 1, 4);

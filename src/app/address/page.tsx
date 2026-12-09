@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { useState } from "react";
-import { getAccountInfo, getRecentTransfers, isAddress } from "@/lib/api";
+import { getAccountInfo, getRecentAccountActivity, isAddress } from "@/lib/api";
 import { formatBalance, formatNumber, relativeTime, shortHash } from "@/lib/format";
 import { indexer } from "@/lib/indexer";
 import { useNetwork } from "@/components/Providers";
@@ -68,55 +68,71 @@ function AddressPageContent() {
 
 const RECENT_DEPTH = 500;
 
-/** No indexer: show this account's transfers found in the most recent blocks. */
+/**
+ * No indexer: show this account's on-chain activity in the most recent blocks —
+ * transfers in/out and mining rewards — so the balance can be reconciled.
+ */
 function RecentTransfers({ rpcUrl, address }: { rpcUrl: string; address: string }) {
-  const { data, error } = usePolling(
-    async () => (await getRecentTransfers(rpcUrl, RECENT_DEPTH, 1000)).filter((t) => t.from === address || t.to === address),
-    15_000,
-    [rpcUrl, address]
-  );
+  const { data, error } = usePolling(() => getRecentAccountActivity(rpcUrl, address, RECENT_DEPTH), 15_000, [rpcUrl, address]);
+  const rewards = data?.filter((a) => a.kind === "mining-reward") ?? [];
+  const rewardTotal = rewards.reduce((s, a) => s + BigInt(a.amount), 0n);
   return (
-    <Card title="Recent Transfers" action={<span className="text-muted text-xs">last {RECENT_DEPTH} blocks</span>}>
+    <Card
+      title="Recent Activity"
+      action={
+        <span className="text-muted text-xs">
+          last {RECENT_DEPTH} blocks
+          {rewards.length > 0 && ` · ${rewards.length} mining rewards = ${formatBalance(rewardTotal)}`}
+        </span>
+      }
+    >
       {!data ? (
-        <p className="text-muted text-center py-8">{error ? `Could not load transfers: ${error}` : "Scanning recent blocks…"}</p>
+        <p className="text-muted text-center py-8">{error ? `Could not load activity: ${error}` : "Scanning recent blocks…"}</p>
       ) : data.length === 0 ? (
-        <p className="text-muted text-center py-8">No transfers in the last {RECENT_DEPTH} blocks.</p>
+        <p className="text-muted text-center py-8">No transfers or mining rewards in the last {RECENT_DEPTH} blocks.</p>
       ) : (
         <div className="overflow-x-auto -mx-2">
           <table>
             <thead>
               <tr>
-                <th>Extrinsic</th>
-                <th>Direction</th>
+                <th>Block</th>
+                <th>Type</th>
                 <th>Counterparty</th>
                 <th className="num">Amount</th>
                 <th>Time</th>
               </tr>
             </thead>
             <tbody>
-              {data.map((t, i) => {
-                const out = t.from === address;
-                const other = out ? t.to : t.from;
+              {data.map((a, i) => {
+                const incoming = a.kind !== "transfer-out";
                 return (
                   <tr key={i}>
                     <td>
-                      <Link href={t.extrinsicIndex !== null ? routes.extrinsic(`${t.block}-${t.extrinsicIndex}`) : routes.block(t.block)}>
-                        {t.extrinsicIndex !== null ? `${t.block}-${t.extrinsicIndex}` : `#${t.block}`}
+                      <Link href={a.extrinsicIndex !== null ? routes.extrinsic(`${a.block}-${a.extrinsicIndex}`) : routes.block(a.block)}>
+                        {a.extrinsicIndex !== null ? `${a.block}-${a.extrinsicIndex}` : `#${a.block}`}
                       </Link>
                     </td>
                     <td>
-                      <Badge ok={!out}>{out ? "Out" : "In"}</Badge>
+                      {a.kind === "mining-reward" ? (
+                        <span className="badge badge-info">Mining reward</span>
+                      ) : (
+                        <Badge ok={incoming}>{incoming ? "Transfer in" : "Transfer out"}</Badge>
+                      )}
                     </td>
                     <td>
-                      <Link href={routes.address(other)} className="hash">
-                        {shortHash(other, 8, 6)}
-                      </Link>
+                      {a.counterparty ? (
+                        <Link href={routes.address(a.counterparty)} className="hash">
+                          {shortHash(a.counterparty, 8, 6)}
+                        </Link>
+                      ) : (
+                        <span className="text-muted">block reward</span>
+                      )}
                     </td>
                     <td className="num">
-                      {out ? "−" : "+"}
-                      {formatBalance(t.amount)}
+                      {incoming ? "+" : "−"}
+                      {formatBalance(a.amount)}
                     </td>
-                    <td className="text-muted">{relativeTime(t.timestamp)}</td>
+                    <td className="text-muted">{relativeTime(a.timestamp)}</td>
                   </tr>
                 );
               })}
@@ -124,15 +140,18 @@ function RecentTransfers({ rpcUrl, address }: { rpcUrl: string; address: string 
           </table>
         </div>
       )}
-      <p className="text-muted text-xs mt-3">Full history needs the explorer indexer.</p>
+      <p className="text-muted text-xs mt-3">
+        Fees paid are not listed here. Full history needs the explorer indexer.
+      </p>
     </Card>
   );
 }
 
 function History({ indexerUrl, address }: { indexerUrl: string; address: string }) {
-  const [tab, setTab] = useState<"tx" | "transfers">("tx");
+  type Tab = "tx" | "transfers" | "rewards";
+  const [tab, setTab] = useState<Tab>("tx");
   const [offset, setOffset] = useState(0);
-  const switchTab = (t: "tx" | "transfers") => {
+  const switchTab = (t: Tab) => {
     setTab(t);
     setOffset(0);
   };
@@ -141,7 +160,9 @@ function History({ indexerUrl, address }: { indexerUrl: string; address: string 
     async () =>
       tab === "tx"
         ? { tab, ...(await indexer.accountExtrinsics(indexerUrl, address, offset, LIMIT)) }
-        : { tab, ...(await indexer.accountTransfers(indexerUrl, address, offset, LIMIT)) },
+        : tab === "transfers"
+          ? { tab, ...(await indexer.accountTransfers(indexerUrl, address, offset, LIMIT)) }
+          : await indexer.miner(indexerUrl, address, offset, LIMIT).then((m) => ({ tab, total: m.blocks, rewards: m.blocksList })),
     15_000,
     [indexerUrl, address, tab, offset]
   );
@@ -161,6 +182,14 @@ function History({ indexerUrl, address }: { indexerUrl: string; address: string 
           >
             Transfers
           </button>
+          <button
+            role="tab"
+            aria-selected={tab === "rewards"}
+            className={tab === "rewards" ? "on" : ""}
+            onClick={() => switchTab("rewards")}
+          >
+            Mining rewards
+          </button>
         </span>
       }
       action={data && data.tab === tab ? <span className="text-muted text-xs">{formatNumber(data.total)} total</span> : null}
@@ -169,11 +198,36 @@ function History({ indexerUrl, address }: { indexerUrl: string; address: string 
       {(loading && !data) || !data || data.tab !== tab ? (
         <Loading />
       ) : data.total === 0 ? (
-        <p className="text-muted text-center py-8">No {tab === "tx" ? "transactions" : "transfers"} found.</p>
+        <p className="text-muted text-center py-8">
+          No {tab === "tx" ? "transactions" : tab === "transfers" ? "transfers" : "mining rewards"} found.
+        </p>
       ) : (
         <>
           <div className="overflow-x-auto -mx-2">
-            {"extrinsics" in data ? (
+            {"rewards" in data ? (
+              <table>
+                <thead>
+                  <tr>
+                    <th>Block</th>
+                    <th className="num">Miner reward</th>
+                    <th className="num">Dev fund share</th>
+                    <th>Time</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.rewards.map((r) => (
+                    <tr key={r.number}>
+                      <td>
+                        <Link href={routes.block(r.number)}>#{formatNumber(r.number)}</Link>
+                      </td>
+                      <td className="num">+{formatBalance(r.reward)}</td>
+                      <td className="num text-muted">{formatBalance(r.dev_reward)}</td>
+                      <td className="text-muted">{relativeTime(r.timestamp)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : "extrinsics" in data ? (
               <table>
                 <thead>
                   <tr>

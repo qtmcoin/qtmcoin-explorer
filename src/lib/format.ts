@@ -22,6 +22,11 @@ export function formatBalance(raw: string | bigint, maxFrac = 4, withSymbol = tr
   const whole = abs / unit;
   const frac = abs % unit;
   const fracStr = frac.toString().padStart(decimals, "0").slice(0, maxFrac).replace(/0+$/, "");
+  // A non-zero amount must never display as "0": show the smallest visible step instead.
+  if (whole === 0n && frac > 0n && !fracStr) {
+    const step = maxFrac > 0 ? `0.${"0".repeat(maxFrac - 1)}1` : "1";
+    return `${neg ? ">-" : "<"}${step}${withSymbol ? ` ${symbol}` : ""}`;
+  }
   const body = `${neg ? "-" : ""}${whole.toLocaleString("en-US")}${fracStr ? "." + fracStr : ""}`;
   return withSymbol ? `${body} ${symbol}` : body;
 }
