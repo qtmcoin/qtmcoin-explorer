@@ -173,7 +173,7 @@ function BlockPageContent() {
                           {shortHash(ext.signer, 8, 6)}
                         </Link>
                       ) : (
-                        <span className="text-muted">inherent</span>
+                        <span className="text-muted" title="Inherent: added to the block by the miner, not signed by any user, no fee (e.g. the block timestamp)">inherent · added by miner</span>
                       )}
                     </td>
                     <td className="num">

@@ -122,7 +122,7 @@ function ExtrinsicPageContent() {
                 {ext.signer}
               </Link>
             ) : (
-              <span className="text-muted">Unsigned (inherent)</span>
+              <span className="text-muted">Unsigned inherent — added to the block by the miner, not by any user; no signature and no fee</span>
             )}
           </Field>
           {ext.nonce !== null && <Field label="Nonce">{ext.nonce}</Field>}
